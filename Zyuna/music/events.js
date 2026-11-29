@@ -687,13 +687,17 @@ function setupMusicEvents(client) {
 
             const langLabel = result.language.charAt(0).toUpperCase() + result.language.slice(1);
             const trackTitle = lastTrack.info.title || 'Unknown Track';
+            const sourceDisplay = result.source === 'spotify' 
+                ? 'Spotify Trending & New Releases' 
+                : 'Trending Hits';
 
             const container = new ContainerBuilder()
                 .addTextDisplayComponents(
                     new TextDisplayBuilder().setContent(
                         `${emojis.autoplay} **Autoplay Active**\n\n` +
                         `Added **${addedTracks.length}** latest trending ${langLabel} track${addedTracks.length > 1 ? 's' : ''} to queue\n` +
-                        `Based on: **${trackTitle}**`
+                        `• Based on: **${trackTitle}**\n` +
+                        `• Source: **${sourceDisplay}**`
                     )
                 );
             await channel.send({ 
@@ -701,11 +705,14 @@ function setupMusicEvents(client) {
                 flags: MessageFlags.IsPersistent | MessageFlags.IsComponentsV2 
             }).catch(() => {});
             
-            if (player.isConnected && !player.isPlaying) {
-                try {
-                    player.play();
-                } catch (err) {
-                    console.error('[Autoplay] Error starting playback:', err);
+            if (player.isConnected) {
+                if (!player.isPlaying || !player.currentTrack) {
+                    try {
+                        player.isPlaying = false;
+                        player.play();
+                    } catch (err) {
+                        console.error('[Autoplay] Error starting playback:', err);
+                    }
                 }
             }
             

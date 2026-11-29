@@ -70,6 +70,81 @@ function detectTrackLanguage(track, preferredLanguage = 'auto') {
     return 'tamil';
 }
 
+const SPOTIFY_TRENDING_QUERIES = {
+    tamil: [
+        'spsearch:hot hits tamil trending',
+        'spsearch:latest tamil new releases',
+        'spsearch:trending tamil viral songs',
+        'spsearch:tamil top hits 2026',
+        'spsearch:tamil new launch chartbusters',
+        'spsearch:best of kollywood new hits',
+    ],
+    hindi: [
+        'spsearch:hot hits hindi trending',
+        'spsearch:latest hindi new releases',
+        'spsearch:bollywood top hits 2026',
+        'spsearch:trending hindi viral songs',
+        'spsearch:new music hindi chartbusters',
+    ],
+    telugu: [
+        'spsearch:hot hits telugu trending',
+        'spsearch:latest telugu new releases',
+        'spsearch:tollywood top hits 2026',
+        'spsearch:trending telugu viral hits',
+    ],
+    malayalam: [
+        'spsearch:hot hits malayalam trending',
+        'spsearch:latest malayalam new releases',
+        'spsearch:mollywood top hits 2026',
+        'spsearch:trending malayalam viral songs',
+    ],
+    kannada: [
+        'spsearch:hot hits kannada trending',
+        'spsearch:latest kannada new releases',
+        'spsearch:sandalwood top hits 2026',
+        'spsearch:trending kannada viral hits',
+    ],
+    punjabi: [
+        'spsearch:hot hits punjabi trending',
+        'spsearch:latest punjabi new releases',
+        'spsearch:trending punjabi viral hits',
+        'spsearch:punjabi top 50 2026',
+    ],
+    english: [
+        'spsearch:todays top hits',
+        'spsearch:hot hits trending 2026',
+        'spsearch:viral hits global',
+        'spsearch:new music friday top songs',
+    ],
+};
+
+function buildSpotifyTrendingQueries(language, rawAuthor = '') {
+    const lang = language === 'auto' ? 'tamil' : language;
+    const baseQueries = [...(SPOTIFY_TRENDING_QUERIES[lang] || SPOTIFY_TRENDING_QUERIES.tamil)];
+
+    // Fisher-Yates shuffle base queries for continuous variety
+    for (let i = baseQueries.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [baseQueries[i], baseQueries[j]] = [baseQueries[j], baseQueries[i]];
+    }
+
+    const queries = [];
+    const cleanAuthor = String(rawAuthor || '')
+        .replace(/\s*-\s*Topic$/i, '')
+        .replace(/\s*VEVO$/i, '')
+        .replace(/[^\w\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    if (cleanAuthor && cleanAuthor.length > 2 && !cleanAuthor.toLowerCase().includes('various artists')) {
+        queries.push(`spsearch:${cleanAuthor} trending`);
+        queries.push(`spsearch:${cleanAuthor} top tracks`);
+    }
+
+    queries.push(...baseQueries);
+    return queries;
+}
+
 function buildTrendingQueries(language) {
     const year = new Date().getFullYear();
     const lang = language === 'auto' ? 'tamil' : language;
@@ -116,6 +191,7 @@ function isQualityTrack(track, originalTitleNormalized, historySet) {
 async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguage = 'auto', maxTracks = 4) {
     const requester = lastTrack?.info?.requester || client.user;
     const trackTitle = lastTrack?.info?.title || '';
+    const trackAuthor = lastTrack?.info?.author || '';
     const trackUri = lastTrack?.info?.uri || '';
     const trackId = lastTrack?.info?.identifier || '';
     const sourceName = String(lastTrack?.info?.sourceName || '').toLowerCase();
@@ -130,9 +206,60 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
     if (originalTitleNormalized) player._autoplayHistory.add(`title:${originalTitleNormalized}`);
 
     const candidates = [];
+    let usedSource = 'spotify';
 
-    // 1. Future-ready YouTube Mix support if track is from YouTube
-    if (trackUri.includes('youtube.com') || trackUri.includes('youtu.be')) {
+    // 1. PRIMARY ENGINE: Spotify Latest Launch & Trending (spsearch:)
+    const spotifyQueries = buildSpotifyTrendingQueries(activeLanguage, trackAuthor);
+    for (const q of spotifyQueries.slice(0, 3)) {
+        try {
+            const spRes = await client.poru.resolve({
+                query: q,
+                source: 'spsearch',
+                requester,
+            });
+            if (spRes?.tracks?.length) {
+                candidates.push(...spRes.tracks);
+                if (candidates.length >= 12) break;
+            }
+        } catch {
+            // Continue to next Spotify query
+        }
+    }
+
+    // 2. FALLBACK 1: JioSaavn Native Radio (jsrec:) or Search (jssearch) if Spotify gave < maxTracks
+    if (candidates.length < maxTracks) {
+        if ((sourceName === 'jiosaavn' || trackUri.includes('jiosaavn.com')) && trackId) {
+            try {
+                const recRes = await client.poru.resolve({
+                    query: `jsrec:${trackId}`,
+                    requester,
+                });
+                if (recRes?.tracks?.length) {
+                    candidates.push(...recRes.tracks);
+                    usedSource = 'jiosaavn';
+                }
+            } catch {}
+        }
+
+        const trendingQueries = buildTrendingQueries(activeLanguage);
+        for (const q of trendingQueries.slice(0, 2)) {
+            if (candidates.length >= 10) break;
+            try {
+                const searchRes = await client.poru.resolve({
+                    query: q,
+                    source: 'jssearch',
+                    requester,
+                });
+                if (searchRes?.tracks?.length) {
+                    candidates.push(...searchRes.tracks);
+                    usedSource = 'jiosaavn';
+                }
+            } catch {}
+        }
+    }
+
+    // 3. FALLBACK 2: YouTube Music Mix if track was from YouTube
+    if (candidates.length < maxTracks && (trackUri.includes('youtube.com') || trackUri.includes('youtu.be'))) {
         try {
             const ytRes = await client.poru.resolve({
                 query: `https://music.youtube.com/watch?v=${trackId}&list=RD${trackId}`,
@@ -141,42 +268,9 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
             });
             if (ytRes?.tracks?.length) {
                 candidates.push(...ytRes.tracks);
+                usedSource = 'youtube';
             }
-        } catch {
-            // Fall through to JioSaavn engine
-        }
-    }
-
-    // 2. JioSaavn native recommendation radio (jsrec:<id>) when track is from JioSaavn
-    if ((sourceName === 'jiosaavn' || trackUri.includes('jiosaavn.com')) && trackId) {
-        try {
-            const recRes = await client.poru.resolve({
-                query: `jsrec:${trackId}`,
-                requester,
-            });
-            if (recRes?.tracks?.length) {
-                candidates.push(...recRes.tracks);
-            }
-        } catch {
-            // Fall through to trending queries
-        }
-    }
-
-    // 3. Language-based Latest Trending & New Launch queries on JioSaavn (jssearch)
-    const trendingQueries = buildTrendingQueries(activeLanguage);
-    for (const q of trendingQueries.slice(0, 2)) {
-        try {
-            const searchRes = await client.poru.resolve({
-                query: q,
-                source: 'jssearch',
-                requester,
-            });
-            if (searchRes?.tracks?.length) {
-                candidates.push(...searchRes.tracks);
-            }
-        } catch {
-            // Continue to next trending query
-        }
+        } catch {}
     }
 
     // Filter, deduplicate, and pick up to maxTracks
@@ -220,6 +314,7 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
         tracks: picked,
         language: activeLanguage,
         configuredLanguage: String(preferredLanguage || 'auto').toLowerCase(),
+        source: usedSource,
     };
 }
 
@@ -228,5 +323,6 @@ module.exports = {
     normalizeTitle,
     detectTrackLanguage,
     buildTrendingQueries,
+    buildSpotifyTrendingQueries,
     resolveAutoplayTracks,
 };

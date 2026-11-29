@@ -71,7 +71,7 @@ module.exports = {
             .addTextDisplayComponents(
                 new TextDisplayBuilder().setContent(
                     `${emojis.autoplay} **Autoplay ${statusLabel}**\n` +
-                    `${emojis.dots} **Language:** \`${langLabel}\` *(Latest Trending & New Launches)*\n` +
+                    `${emojis.dots} **Language:** \`${langLabel}\` *(Spotify Trending & Latest Launches)*\n` +
                     `${emojis.dots} *Tip: Use \`,autoplay <${SUPPORTED_LANGUAGES.join('/')}>\` or \`,autoplay on/off\`*`
                 )
             );
