@@ -15,11 +15,12 @@ function formatDuration(ms) {
 }
 
 function createProgressBar(player) {
-    if (!player.currentTrack || !player.currentTrack.info.length) return '';
-    if (player.currentTrack.info.isStream) return '`00:00|▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔴 LIVE`';
+    if (!player.currentTrack) return '';
+    const total = player.currentTrack.info.length || player.currentTrack.info.duration || 0;
+    if (total <= 0 && player.currentTrack.info.isStream) return '`00:00|▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬🔴 LIVE`';
+    if (total <= 0) return '';
 
-    const current = player.position;
-    const total = player.currentTrack.info.length;
+    const current = player.position || 0;
     const size = 25;
 
     let percent = Math.round((current / total) * size);

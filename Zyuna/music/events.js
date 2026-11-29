@@ -31,14 +31,21 @@ function setupMusicEvents(client) {
         }
         
         if (!player._autoplayHistory) {
-            player._autoplayHistory = new Set();
+            player._autoplayHistory = [];
+        } else if (player._autoplayHistory instanceof Set) {
+            player._autoplayHistory = Array.from(player._autoplayHistory);
         }
-        if (track.info?.identifier) {
-            player._autoplayHistory.add(`id:${track.info.identifier}`);
+        if (track.info?.identifier && !player._autoplayHistory.includes(`id:${track.info.identifier}`)) {
+            player._autoplayHistory.push(`id:${track.info.identifier}`);
         }
         if (track.info?.title) {
             const norm = normalizeTitle(track.info.title);
-            if (norm) player._autoplayHistory.add(`title:${norm}`);
+            if (norm && !player._autoplayHistory.includes(`title:${norm}`)) {
+                player._autoplayHistory.push(`title:${norm}`);
+            }
+        }
+        if (player._autoplayHistory.length > 50) {
+            player._autoplayHistory = player._autoplayHistory.slice(-35);
         }
 
         if (player.nowPlayingMessage && player.nowPlayingMessage.deletable) {
@@ -654,30 +661,56 @@ function setupMusicEvents(client) {
     client.poru.on('queueEnd', async (player) => {
         if (player.updateInterval) clearInterval(player.updateInterval);
         
+        if (player.autoplayEnabled === undefined) {
+            try {
+                const s = await AutoplaySetting.getGuildSetting(player.guildId);
+                player.autoplayEnabled = !!s?.enabled;
+                player.autoplayLanguage = s?.language || 'auto';
+            } catch {
+                player.autoplayEnabled = false;
+            }
+        }
+
         if (!player.autoplayEnabled) return;
 
-        const lastTrack = player._lastPlayedTrack || player.currentTrack;
+        let lastTrack = player._lastPlayedTrack || player.currentTrack;
         
-        if (!lastTrack || !lastTrack.info) return;
-
         try {
             const channel = client.channels.cache.get(player.textChannel);
             if (!channel) return;
 
             const setting = await AutoplaySetting.getGuildSetting(player.guildId);
             const preferredLang = player.autoplayLanguage || setting.language || 'auto';
-            const result = await resolveAutoplayTracks(client, player, lastTrack, preferredLang, 4);
-            const addedTracks = result.tracks || [];
+
+            if (!lastTrack || !lastTrack.info) {
+                lastTrack = {
+                    info: {
+                        title: preferredLang === 'tamil' ? 'Tamil Trending Hits' : 'Top Trending Hits',
+                        author: 'Popular Artists',
+                        sourceName: 'spotify',
+                        identifier: '247_autoplay_seed',
+                        isStream: false
+                    }
+                };
+            }
+
+            let result = await resolveAutoplayTracks(client, player, lastTrack, preferredLang, 4);
+            let addedTracks = result.tracks || [];
+
+            // 24/7 GUARANTEE: If 0 tracks found (e.g. temporary network glitch or query exhaustion), unstick and retry immediately!
+            if (addedTracks.length === 0) {
+                player._autoplayHistory = [];
+                result = await resolveAutoplayTracks(client, player, lastTrack, preferredLang, 4);
+                addedTracks = result.tracks || [];
+            }
 
             if (addedTracks.length === 0) {
-                const container = new ContainerBuilder()
-                    .addTextDisplayComponents(
-                        new TextDisplayBuilder().setContent(`${emojis.autoplay} Autoplay couldn't find new trending tracks. Use \`/play\` to add more songs!`)
-                    );
-                await channel.send({ 
-                    components: [container], 
-                    flags: MessageFlags.IsPersistent | MessageFlags.IsComponentsV2 
-                }).catch(() => {});
+                console.warn(`[Autoplay 24/7] Could not resolve tracks in guild ${player.guildId}. Will retry in 10s...`);
+                setTimeout(() => {
+                    if (player.isConnected && !player.isPlaying && player.queue.length === 0 && player.autoplayEnabled) {
+                        client.poru.emit('queueEnd', player);
+                    }
+                }, 10000);
                 return;
             }
 
@@ -694,7 +727,7 @@ function setupMusicEvents(client) {
             const container = new ContainerBuilder()
                 .addTextDisplayComponents(
                     new TextDisplayBuilder().setContent(
-                        `${emojis.autoplay} **Autoplay Active**\n\n` +
+                        `${emojis.autoplay} **Autoplay Active (24/7)**\n\n` +
                         `Added **${addedTracks.length}** latest trending ${langLabel} track${addedTracks.length > 1 ? 's' : ''} to queue\n` +
                         `• Based on: **${trackTitle}**\n` +
                         `• Source: **${sourceDisplay}**`
@@ -717,18 +750,13 @@ function setupMusicEvents(client) {
             }
             
         } catch (error) {
-            console.error('[Autoplay] Error:', error);
-            const channel = client.channels.cache.get(player.textChannel);
-            if (channel) {
-                const container = new ContainerBuilder()
-                    .addTextDisplayComponents(
-                        new TextDisplayBuilder().setContent(`${emojis.error} Autoplay encountered an error. Use \`/play\` to continue!`)
-                    );
-                await channel.send({ 
-                    components: [container], 
-                    flags: MessageFlags.IsPersistent | MessageFlags.IsComponentsV2 
-                }).catch(() => {});
-            }
+            console.error('[Autoplay 24/7] Error:', error);
+            // Auto-recover from any transient error so 24/7 playback never halts!
+            setTimeout(() => {
+                if (player.isConnected && !player.isPlaying && player.queue.length === 0 && player.autoplayEnabled) {
+                    client.poru.emit('queueEnd', player);
+                }
+            }, 5000);
         }
     });
 
@@ -740,14 +768,11 @@ function setupMusicEvents(client) {
             } catch (e) {}
         }
         if (player._autoplayHistory) {
-            player._autoplayHistory.clear();
-        }
-    });
-
-    client.poru.on('socketClose', async (player, track, data) => {
-        console.warn(`[Poru Voice] Voice socket closed in guild ${player.guildId} (code: ${data?.code || 'unknown'}). Refreshing voice handshake...`);
-        if (player.voiceChannel) {
-            player.connect();
+            if (Array.isArray(player._autoplayHistory)) {
+                player._autoplayHistory.length = 0;
+            } else if (player._autoplayHistory.clear) {
+                player._autoplayHistory.clear();
+            }
         }
     });
 
@@ -756,6 +781,13 @@ function setupMusicEvents(client) {
         player.isPlaying = false;
         if (player.queue.length > 0) {
             player.play();
+        } else if (player.autoplayEnabled) {
+            console.log(`[Autoplay 24/7] Empty queue track failure in guild ${player.guildId}. Triggering auto-recovery...`);
+            setTimeout(() => {
+                if (player.isConnected && !player.isPlaying && player.queue.length === 0) {
+                    client.poru.emit('queueEnd', player);
+                }
+            }, 1500);
         }
     });
 

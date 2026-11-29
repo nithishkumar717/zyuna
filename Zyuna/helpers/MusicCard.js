@@ -488,7 +488,21 @@ class MusicCard {
 
 		currentY += 52;
 
-		const artist = track?.info?.author || 'Unknown Artist';
+		let artist = track?.info?.author;
+		if (!artist || artist === 'Unknown Artist' || artist.toLowerCase() === 'unknown') {
+			if (track?.info?.artist) {
+				artist = track.info.artist;
+			} else if (track?.info?.title && track.info.title.includes(' - ')) {
+				const parts = track.info.title.split(' - ');
+				if (parts.length >= 2) {
+					artist = parts[1].trim();
+				}
+			}
+		}
+		if (!artist || artist === 'Unknown Artist' || artist.toLowerCase() === 'unknown') {
+			artist = track?.info?.sourceName ? `${track.info.sourceName.toUpperCase()} Audio` : 'Zyuna Music';
+		}
+
 		const displayArtist = this.truncateText(
 			ctx,
 			artist,
@@ -510,11 +524,9 @@ class MusicCard {
 
 		currentY += 42;
 
-		const isLive = !track?.info?.duration || track.info.duration <= 0;
+		const rawLength = track?.info?.length || track?.info?.duration || 0;
 		const currentTime = this.formatDuration(position);
-		const totalTime = isLive
-			? 'LIVE'
-			: this.formatDuration(track?.info?.duration || 0);
+		const totalTime = this.formatDuration(rawLength);
 
 		ctx.save();
 		ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';

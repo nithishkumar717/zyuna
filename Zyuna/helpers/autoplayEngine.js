@@ -167,7 +167,39 @@ function buildTrendingQueries(language) {
     return queries;
 }
 
-function isQualityTrack(track, originalTitleNormalized, historySet) {
+function recordHistory(player, id, norm) {
+    if (!player._autoplayHistory) {
+        player._autoplayHistory = [];
+    } else if (player._autoplayHistory instanceof Set) {
+        player._autoplayHistory = Array.from(player._autoplayHistory);
+    }
+    if (id && !player._autoplayHistory.includes(`id:${id}`)) {
+        player._autoplayHistory.push(`id:${id}`);
+    }
+    if (norm && !player._autoplayHistory.includes(`title:${norm}`)) {
+        player._autoplayHistory.push(`title:${norm}`);
+    }
+    // Keep a rolling window of recent tracks (max 50) so 24/7 autoplay never runs out of songs!
+    if (player._autoplayHistory.length > 50) {
+        player._autoplayHistory = player._autoplayHistory.slice(-35);
+    }
+}
+
+function inHistory(player, id, norm) {
+    if (!player._autoplayHistory) return false;
+    if (player._autoplayHistory instanceof Set) {
+        if (id && player._autoplayHistory.has(`id:${id}`)) return true;
+        if (norm && player._autoplayHistory.has(`title:${norm}`)) return true;
+        return false;
+    }
+    if (Array.isArray(player._autoplayHistory)) {
+        if (id && player._autoplayHistory.includes(`id:${id}`)) return true;
+        if (norm && player._autoplayHistory.includes(`title:${norm}`)) return true;
+    }
+    return false;
+}
+
+function isQualityTrack(track, originalTitleNormalized, player) {
     if (!track || !track.info) return false;
     if (track.info.isStream) return false;
     if ((track.info.length || 0) < 60000) return false;
@@ -182,8 +214,7 @@ function isQualityTrack(track, originalTitleNormalized, historySet) {
     if (!norm || norm === originalTitleNormalized) return false;
 
     const id = track.info.identifier;
-    if (id && historySet.has(`id:${id}`)) return false;
-    if (historySet.has(`title:${norm}`)) return false;
+    if (inHistory(player, id, norm)) return false;
 
     return true;
 }
@@ -199,11 +230,7 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
     const activeLanguage = detectTrackLanguage(lastTrack, preferredLanguage);
     const originalTitleNormalized = normalizeTitle(trackTitle);
 
-    if (!player._autoplayHistory) {
-        player._autoplayHistory = new Set();
-    }
-    if (trackId) player._autoplayHistory.add(`id:${trackId}`);
-    if (originalTitleNormalized) player._autoplayHistory.add(`title:${originalTitleNormalized}`);
+    recordHistory(player, trackId, originalTitleNormalized);
 
     const candidates = [];
     let usedSource = 'spotify';
@@ -279,7 +306,7 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
 
     for (const track of candidates) {
         if (picked.length >= maxTracks) break;
-        if (!isQualityTrack(track, originalTitleNormalized, player._autoplayHistory)) continue;
+        if (!isQualityTrack(track, originalTitleNormalized, player)) continue;
 
         const norm = normalizeTitle(track.info.title);
         const id = track.info.identifier;
@@ -300,7 +327,7 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
             const norm = normalizeTitle(track.info.title || '');
             const id = track.info.identifier;
             if (!norm || norm === originalTitleNormalized) continue;
-            if ((id && player._autoplayHistory.has(`id:${id}`)) || player._autoplayHistory.has(`title:${norm}`)) continue;
+            if (inHistory(player, id, norm)) continue;
             if (cycleSeen.has(norm) || (id && cycleSeen.has(id))) continue;
 
             cycleSeen.add(norm);
@@ -308,6 +335,38 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
             track.info.requester = requester;
             picked.push(track);
         }
+    }
+
+    // 24/7 CONTINUOUS GUARANTEE: If history saturation blocked candidates, flush history and fill queue!
+    if (picked.length === 0 && candidates.length > 0) {
+        player._autoplayHistory = [];
+        for (const track of candidates) {
+            if (picked.length >= maxTracks) break;
+            if (!track?.info || track.info.isStream) continue;
+            const norm = normalizeTitle(track.info.title || '');
+            if (norm && norm === originalTitleNormalized) continue;
+            track.info.requester = requester;
+            picked.push(track);
+        }
+    }
+
+    // ULTIMATE 24/7 SAFETY NET: If zero candidates returned from queries, execute universal trending search
+    if (picked.length === 0) {
+        try {
+            const fallbackRes = await client.poru.resolve({
+                query: `spsearch:${activeLanguage} top hits 2026`,
+                source: 'spsearch',
+                requester,
+            });
+            if (fallbackRes?.tracks?.length) {
+                for (const track of fallbackRes.tracks.slice(0, maxTracks)) {
+                    if (track?.info && !track.info.isStream) {
+                        track.info.requester = requester;
+                        picked.push(track);
+                    }
+                }
+            }
+        } catch {}
     }
 
     return {

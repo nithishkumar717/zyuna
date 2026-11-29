@@ -54,6 +54,15 @@ module.exports = {
                             newPlayer.autoplayLanguage = ap.language;
                             newPlayer._autoplayLoaded = true;
                             console.log(`[24/7] Auto-reconnected to ${vc.name} in ${guild.name}`);
+
+                            if (newPlayer.autoplayEnabled) {
+                                setTimeout(() => {
+                                    if (newPlayer.isConnected && !newPlayer.isPlaying && newPlayer.queue.length === 0) {
+                                        console.log(`[24/7 Autoplay] Kicking off continuous music playback in ${guild.name}...`);
+                                        client.poru.emit('queueEnd', newPlayer);
+                                    }
+                                }, 2000);
+                            }
                         } catch (err) {
                             console.error(`[24/7] Auto-reconnect failed in ${guild.id}:`, err.message);
                         } finally {
