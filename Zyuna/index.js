@@ -247,6 +247,18 @@ client.poru.on('nodeConnect', (node) => {
         lavaLinkConnected(node);
         lavaLinkConnected = null; 
     }
+    // Self-healing: if any players exist, ensure their voice channel state is synced to the newly connected node
+    if (client.poru && client.poru.players) {
+        for (const player of client.poru.players.values()) {
+            if (player.voiceChannel) {
+                printInfo(`[Lavalink Healer] Re-synchronizing voice connection for guild ${player.guildId}...`);
+                player.connect();
+                if (!player.isPlaying && player.queue.length > 0) {
+                    player.play();
+                }
+            }
+        }
+    }
 });
 
 client.poru.on('nodeReconnect', (node) => {

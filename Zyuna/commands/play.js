@@ -144,6 +144,10 @@ module.exports = {
                 deaf: true,
             });
 
+            if (!player.isConnected) {
+                player.connect();
+            }
+
             if (player.autoplayEnabled === undefined) player.autoplayEnabled = false;
 
             for (const track of res.tracks) {
@@ -151,7 +155,10 @@ module.exports = {
                 player.queue.add(track);
             }
 
-            if (!player.isPlaying && player.isConnected) player.play();
+            if (!player.isPlaying || !player.currentTrack) {
+                player.isPlaying = false;
+                player.play();
+            }
 
             const container = new ContainerBuilder()
                 .addTextDisplayComponents(
@@ -210,6 +217,10 @@ module.exports = {
             deaf: true,
         });
 
+        if (!player.isConnected) {
+            player.connect();
+        }
+
         if (player.autoplayEnabled === undefined) player.autoplayEnabled = false;
 
         if (res.loadType === 'playlist' || res.loadType === 'PLAYLIST_LOADED') {
@@ -218,7 +229,10 @@ module.exports = {
                 player.queue.add(track);
             }
 
-            if (!player.isPlaying && player.isConnected) player.play();
+            if (!player.isPlaying || !player.currentTrack) {
+                player.isPlaying = false;
+                player.play();
+            }
 
             const container = new ContainerBuilder()
                 .addTextDisplayComponents(
@@ -236,7 +250,10 @@ module.exports = {
             track.info.requester = interaction.user;
             player.queue.add(track);
 
-            if (!player.isPlaying && player.isConnected) player.play();
+            if (!player.isPlaying || !player.currentTrack) {
+                player.isPlaying = false;
+                player.play();
+            }
 
             const container = new ContainerBuilder()
                 .addTextDisplayComponents(

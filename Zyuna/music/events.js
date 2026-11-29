@@ -736,6 +736,26 @@ function setupMusicEvents(client) {
             player._autoplayHistory.clear();
         }
     });
+
+    client.poru.on('socketClose', async (player, track, data) => {
+        console.warn(`[Poru Voice] Voice socket closed in guild ${player.guildId} (code: ${data?.code || 'unknown'}). Refreshing voice handshake...`);
+        if (player.voiceChannel) {
+            player.connect();
+        }
+    });
+
+    client.poru.on('trackError', async (player, track, data) => {
+        console.error(`[Poru Track] Playback error in guild ${player.guildId}:`, data?.exception || data);
+        player.isPlaying = false;
+        if (player.queue.length > 0) {
+            player.play();
+        }
+    });
+
+    client.poru.on('trackStuck', async (player, track, data) => {
+        console.warn(`[Poru Track] Track stuck in guild ${player.guildId} at ${data?.thresholdMs || 0}ms. Auto-skipping...`);
+        player.skip();
+    });
 }
 
 module.exports = { setupMusicEvents };
