@@ -2,6 +2,8 @@ const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
 const path = require('path');
 
 class MusicCard {
+	static artistCache = new Map();
+
 	constructor() {
 		this.registerFonts();
 	}
@@ -370,6 +372,122 @@ class MusicCard {
 		return `${minutes}:${seconds}`;
 	}
 
+	fetchSaavnArtist(title) {
+		return new Promise((resolve) => {
+			const https = require('https');
+			const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&api_version=4&_format=json&cc=in&ctx=web6dot0&q=${encodeURIComponent(title)}&n=1`;
+			const req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 2000 }, (res) => {
+				if (res.statusCode !== 200) return resolve(null);
+				let data = '';
+				res.on('data', (c) => (data += c));
+				res.on('end', () => {
+					try {
+						const json = JSON.parse(data);
+						const r = json.results?.[0];
+						if (!r) return resolve(null);
+						const pa = r.more_info?.artistMap?.primary_artists?.map((a) => a.name).filter(Boolean);
+						let artist = null;
+						if (pa && pa.length) {
+							artist = pa.slice(0, 2).join(', ');
+						} else if (r.subtitle) {
+							artist = r.subtitle.includes('-') ? r.subtitle.split('-')[0].trim() : r.subtitle.trim();
+						} else if (r.more_info?.music) {
+							artist = r.more_info.music;
+						}
+						resolve(artist || null);
+					} catch {
+						resolve(null);
+					}
+				});
+			});
+			req.on('error', () => resolve(null));
+			req.on('timeout', () => {
+				req.destroy();
+				resolve(null);
+			});
+		});
+	}
+
+	async resolveArtist(track) {
+		if (!track || !track.info) return 'Featured Artist';
+
+		let rawAuthor = track.info.author || track.info.artist;
+		// If author is present, clean, and not generic placeholder
+		if (
+			rawAuthor &&
+			typeof rawAuthor === 'string' &&
+			!/unknown/i.test(rawAuthor) &&
+			!/jiosaavn/i.test(rawAuthor) &&
+			!/youtube/i.test(rawAuthor) &&
+			!/spotify audio/i.test(rawAuthor) &&
+			!/audio$/i.test(rawAuthor.trim())
+		) {
+			return rawAuthor.trim();
+		}
+
+		// 1. Check title for "Title - Artist" or "Artist - Title"
+		const title = track.info.title || '';
+		if (title.includes(' - ')) {
+			const parts = title.split(' - ');
+			if (parts.length >= 2) {
+				const candidate = parts[1].replace(/\(.*\)|\[.*\]/g, '').trim();
+				if (candidate.length > 2 && !/official|video|audio|lyric|remix/i.test(candidate)) {
+					track.info.author = candidate;
+					return candidate;
+				}
+				const cand0 = parts[0].trim();
+				if (cand0.length > 2 && !/official|video|audio|lyric|remix/i.test(cand0)) {
+					track.info.author = cand0;
+					return cand0;
+				}
+			}
+		}
+
+		// 2. Check title for (feat. Artist) or ft. Artist
+		const featMatch = title.match(/(?:feat\.?|ft\.?)\s+([^()\[\]\-]+)/i);
+		if (featMatch && featMatch[1].trim()) {
+			const a = featMatch[1].trim();
+			track.info.author = a;
+			return a;
+		}
+
+		// 3. Check title for (From "Movie")
+		const fromMatch = title.match(/\((?:From|from)\s+["']?([^"')]+)["']?\)/);
+		if (fromMatch && fromMatch[1].trim()) {
+			const a = `${fromMatch[1].trim()} Soundtrack`;
+			track.info.author = a;
+			return a;
+		}
+
+		// 4. Query JioSaavn API directly for exact artists & singers (cached)
+		const cleanTitle = title
+			.replace(/\s*\(.*?\)\s*/g, ' ')
+			.replace(/\s*\[.*?\]\s*/g, ' ')
+			.replace(/[^\w\s]/g, ' ')
+			.replace(/\s+/g, ' ')
+			.trim();
+
+		if (cleanTitle) {
+			const cacheKey = cleanTitle.toLowerCase();
+			if (MusicCard.artistCache.has(cacheKey)) {
+				const cached = MusicCard.artistCache.get(cacheKey);
+				track.info.author = cached;
+				return cached;
+			}
+
+			try {
+				const fetched = await this.fetchSaavnArtist(cleanTitle);
+				if (fetched) {
+					MusicCard.artistCache.set(cacheKey, fetched);
+					track.info.author = fetched;
+					return fetched;
+				}
+			} catch {}
+		}
+
+		return 'Featured Artist';
+	}
+
 	async generateNowPlayingCard(options) {
 		const { track, position = 0 } = options;
 		
@@ -488,20 +606,7 @@ class MusicCard {
 
 		currentY += 52;
 
-		let artist = track?.info?.author;
-		if (!artist || artist === 'Unknown Artist' || artist.toLowerCase() === 'unknown') {
-			if (track?.info?.artist) {
-				artist = track.info.artist;
-			} else if (track?.info?.title && track.info.title.includes(' - ')) {
-				const parts = track.info.title.split(' - ');
-				if (parts.length >= 2) {
-					artist = parts[1].trim();
-				}
-			}
-		}
-		if (!artist || artist === 'Unknown Artist' || artist.toLowerCase() === 'unknown') {
-			artist = track?.info?.sourceName ? `${track.info.sourceName.toUpperCase()} Audio` : 'Zyuna Music';
-		}
+		const artist = await this.resolveArtist(track);
 
 		const displayArtist = this.truncateText(
 			ctx,
