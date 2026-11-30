@@ -1,7 +1,7 @@
 const { SlashCommandBuilder, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MessageFlags } = require('discord.js');
 const { formatDuration, validatePlayQuery } = require('../helpers/musicHelpers');
 const { hexToDecimal } = require('../helpers/colorHelper');
-const { isMusicTrackUrl, resolveMusicQuery } = require('../helpers/musicTrackResolver');
+const { resolveMusicQuery } = require('../helpers/musicTrackResolver');
 const config = require('../config');
 const emojis = require('../emojis.json');
 
@@ -11,37 +11,42 @@ module.exports = {
         .setDescription('Play a song or add it to the queue')
         .addStringOption(option =>
             option.setName('search')
-                .setDescription('Song title, Spotify playlist URL, or JioSaavn URL')
+                .setDescription('Song title or URL (YouTube, Spotify, JioSaavn, Apple Music, SoundCloud, etc.)')
                 .setRequired(true)
                 .setAutocomplete(true)
+        )
+        .addStringOption(option =>
+            option.setName('source')
+                .setDescription('Search platform (defaults to Auto multi-source)')
+                .setRequired(false)
+                .addChoices(
+                    { name: 'Auto (Multi-Source)', value: 'auto' },
+                    { name: 'YouTube', value: 'ytsearch' },
+                    { name: 'YouTube Music', value: 'ytmsearch' },
+                    { name: 'JioSaavn', value: 'jssearch' },
+                    { name: 'Spotify', value: 'spsearch' },
+                    { name: 'SoundCloud', value: 'scsearch' },
+                    { name: 'Apple Music', value: 'amsearch' },
+                    { name: 'Deezer', value: 'dzsearch' }
+                )
         ),
     
     async autocomplete(interaction) {
         const { client } = interaction;
         const focusedValue = interaction.options.getFocused();
+        const check = validatePlayQuery(focusedValue);
 
-        if (/^https?:\/\/open\.spotify\.com\/playlist\/[a-zA-Z0-9]+/i.test(focusedValue.trim())) {
+        if (check.isUrl) {
             const truncatedUrl = focusedValue.length > 60 ? focusedValue.slice(0, 57) + '...' : focusedValue;
-            return interaction.respond([{ 
-                name: `Play Spotify Playlist: ${truncatedUrl}`, 
-                value: focusedValue 
-            }]);
-        } else if (/^https?:\/\/(?:www\.)?jiosaavn\.com\//i.test(focusedValue.trim())) {
-            const truncatedUrl = focusedValue.length > 60 ? focusedValue.slice(0, 57) + '...' : focusedValue;
-            return interaction.respond([{ 
-                name: `Play JioSaavn: ${truncatedUrl}`, 
-                value: focusedValue 
-            }]);
-        } else if (isMusicTrackUrl(focusedValue.trim())) {
-            const truncatedUrl = focusedValue.length > 60 ? focusedValue.slice(0, 57) + '...' : focusedValue;
-            return interaction.respond([{ 
-                name: `Play Yuna Archive: ${truncatedUrl}`, 
-                value: focusedValue 
-            }]);
-        } else if (/^https?:\/\//i.test(focusedValue.trim())) {
-            return interaction.respond([{ 
-                name: 'Unsupported URL (use direct search, Spotify playlist, or JioSaavn URL)', 
-                value: focusedValue 
+            if (check.valid) {
+                return interaction.respond([{
+                    name: `Play ${check.sourceName}: ${truncatedUrl}`,
+                    value: check.cleanQuery
+                }]);
+            }
+            return interaction.respond([{
+                name: 'Unsupported URL (use YouTube, Spotify, JioSaavn, Apple Music, SoundCloud, etc.)',
+                value: focusedValue
             }]);
         }
 
@@ -94,6 +99,8 @@ module.exports = {
 
         await interaction.deferReply();
         let query = interaction.options.getString('search');
+        const requestedSource = interaction.options.getString('source');
+        const preferredSource = requestedSource && requestedSource !== 'auto' ? requestedSource : null;
 
         const queryValidation = validatePlayQuery(query);
         if (!queryValidation.valid) {
@@ -110,7 +117,7 @@ module.exports = {
 
         let res;
         try {
-            res = await resolveMusicQuery(client, query, interaction.user);
+            res = await resolveMusicQuery(client, query, interaction.user, preferredSource);
         } catch (e) {
             console.error('Poru resolve error:', e);
             const errMsg = String(e?.message || 'Unknown error').slice(0, 1500);

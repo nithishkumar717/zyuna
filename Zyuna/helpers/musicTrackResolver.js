@@ -1,6 +1,9 @@
 const axios = require('axios');
+const config = require('../config');
 
 const MUSICTRACK_URL_REGEX = /^https?:\/\/musictrack\.yunabot\.xyz\/track\/[A-Za-z0-9_-]+(?:\?.*)?$/i;
+const EXPLICIT_PREFIX_REGEX = /^(?:ytsearch|ytmsearch|jssearch|spsearch|scsearch|amsearch|dzsearch|jsrec):/i;
+const FALLBACK_SEARCH_SOURCES = ['ytsearch', 'jssearch', 'spsearch', 'scsearch'];
 
 function decodeHtmlEntities(str = '') {
     return String(str)
@@ -42,36 +45,73 @@ async function fetchMusicTrackMeta(url) {
     return { ogTitle, ogImage, searchQuery };
 }
 
-/**
- * Resolves a query through Poru, transparently handling musictrack.yunabot.xyz/track/... URLs
- * by extracting OpenGraph metadata and injecting fallback artwork if Lavalink returns null.
- */
-async function resolveMusicQuery(client, query, requester) {
-    const trimmed = String(query || '').trim();
-    if (!isMusicTrackUrl(trimmed)) {
-        return client.poru.resolve({ query, requester });
-    }
+function isUsableResult(res) {
+    return Boolean(res && Array.isArray(res.tracks) && res.tracks.length > 0 && res.loadType !== 'error' && res.loadType !== 'empty');
+}
 
-    const meta = await fetchMusicTrackMeta(trimmed);
-    const res = await client.poru.resolve({ query: meta.searchQuery, requester });
+async function resolveWithMultiSourceFallback(client, searchQuery, requester, preferredSource = null) {
+    const primary = preferredSource || config.MUSIC.DEFAULT_PLATFORM || 'ytsearch';
+    const sourcesToTry = preferredSource
+        ? [preferredSource]
+        : [primary, ...FALLBACK_SEARCH_SOURCES.filter((s) => s !== primary)];
 
-    if (res && Array.isArray(res.tracks)) {
-        for (const track of res.tracks) {
-            if (track?.info) {
-                if (!track.info.artworkUrl && meta.ogImage) {
-                    track.info.artworkUrl = meta.ogImage;
-                }
-                if (!track.info.uri) {
-                    track.info.uri = trimmed;
-                }
+    let lastRes = null;
+    let lastError = null;
+
+    for (const source of sourcesToTry) {
+        try {
+            const res = await client.poru.resolve({ query: searchQuery, source, requester });
+            lastRes = res;
+            if (isUsableResult(res)) {
+                return res;
             }
+        } catch (err) {
+            lastError = err;
         }
     }
 
-    return res;
+    if (lastRes) return lastRes;
+    if (lastError) throw lastError;
+    return { loadType: 'empty', tracks: [], playlistInfo: { type: 'noPlaylist' } };
+}
+
+/**
+ * Resolves any query across multiple sources:
+ * - musictrack.yunabot.xyz/track/... -> OpenGraph metadata + multi-source fallback + artwork injection
+ * - Direct URLs or explicit prefixes (ytsearch:, jssearch:, spsearch:, etc.) -> direct Poru resolve
+ * - Plain text queries -> preferredSource (or config default) with automatic multi-source fallback
+ */
+async function resolveMusicQuery(client, query, requester, preferredSource = null) {
+    const trimmed = String(query || '').trim();
+
+    if (isMusicTrackUrl(trimmed)) {
+        const meta = await fetchMusicTrackMeta(trimmed);
+        const res = await resolveWithMultiSourceFallback(client, meta.searchQuery, requester, preferredSource);
+
+        if (res && Array.isArray(res.tracks)) {
+            for (const track of res.tracks) {
+                if (track?.info) {
+                    if (!track.info.artworkUrl && meta.ogImage) {
+                        track.info.artworkUrl = meta.ogImage;
+                    }
+                    if (!track.info.uri) {
+                        track.info.uri = trimmed;
+                    }
+                }
+            }
+        }
+        return res;
+    }
+
+    if (/^https?:\/\//i.test(trimmed) || /^spotify:/i.test(trimmed) || EXPLICIT_PREFIX_REGEX.test(trimmed)) {
+        return client.poru.resolve({ query: trimmed, requester });
+    }
+
+    return resolveWithMultiSourceFallback(client, trimmed, requester, preferredSource);
 }
 
 module.exports = {
+    FALLBACK_SEARCH_SOURCES,
     isMusicTrackUrl,
     fetchMusicTrackMeta,
     resolveMusicQuery,
