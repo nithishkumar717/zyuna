@@ -43,7 +43,7 @@ module.exports = {
         }
 
         try {
-            let source = config.MUSIC.DEFAULT_PLATFORM || 'ytsearch';
+            let source = config.MUSIC.DEFAULT_PLATFORM || 'spsearch';
             const res = await client.poru.resolve({ query: focusedValue, source: source, requester: interaction.user });
             if (!res || !res.tracks || !Array.isArray(res.tracks) || res.tracks.length === 0) {
                 return interaction.respond([]);

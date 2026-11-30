@@ -274,12 +274,12 @@ async function resolveAutoplayTracks(client, player, lastTrack, preferredLanguag
             try {
                 const searchRes = await client.poru.resolve({
                     query: q,
-                    source: 'jssearch',
+                    source: 'spsearch',
                     requester,
                 });
                 if (searchRes?.tracks?.length) {
                     candidates.push(...searchRes.tracks);
-                    usedSource = 'jiosaavn';
+                    usedSource = 'spotify';
                 }
             } catch {}
         }

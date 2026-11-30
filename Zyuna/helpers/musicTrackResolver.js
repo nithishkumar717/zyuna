@@ -3,7 +3,7 @@ const config = require('../config');
 
 const MUSICTRACK_URL_REGEX = /^https?:\/\/musictrack\.yunabot\.xyz\/track\/[A-Za-z0-9_-]+(?:\?.*)?$/i;
 const EXPLICIT_PREFIX_REGEX = /^(?:ytsearch|ytmsearch|jssearch|spsearch|scsearch|amsearch|dzsearch|jsrec):/i;
-const FALLBACK_SEARCH_SOURCES = ['ytsearch', 'jssearch', 'spsearch', 'scsearch'];
+const FALLBACK_SEARCH_SOURCES = ['spsearch', 'ytsearch', 'ytmsearch', 'scsearch'];
 
 function decodeHtmlEntities(str = '') {
     return String(str)
@@ -50,7 +50,7 @@ function isUsableResult(res) {
 }
 
 async function resolveWithMultiSourceFallback(client, searchQuery, requester, preferredSource = null) {
-    const primary = preferredSource || config.MUSIC.DEFAULT_PLATFORM || 'ytsearch';
+    const primary = preferredSource || config.MUSIC.DEFAULT_PLATFORM || 'spsearch';
     const sourcesToTry = preferredSource
         ? [preferredSource]
         : [primary, ...FALLBACK_SEARCH_SOURCES.filter((s) => s !== primary)];
