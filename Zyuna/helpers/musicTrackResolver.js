@@ -3,7 +3,7 @@ const config = require('../config');
 
 const MUSICTRACK_URL_REGEX = /^https?:\/\/musictrack\.yunabot\.xyz\/track\/[A-Za-z0-9_-]+(?:\?.*)?$/i;
 const EXPLICIT_PREFIX_REGEX = /^(?:ytsearch|ytmsearch|jssearch|spsearch|scsearch|amsearch|dzsearch|jsrec):/i;
-const FALLBACK_SEARCH_SOURCES = ['spsearch', 'ytsearch', 'ytmsearch', 'scsearch'];
+const FALLBACK_SEARCH_SOURCES = ['spsearch', 'ytmsearch', 'ytsearch', 'jssearch', 'scsearch'];
 
 function decodeHtmlEntities(str = '') {
     return String(str)
