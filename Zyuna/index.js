@@ -61,7 +61,7 @@ function printSeparator() {
 function printSystemReady() {
     printSeparator();
     console.log(`\n   ${colors.BOLD}${colors.PURPLE}♪ System Operational ♪${colors.RESET}`);
-    console.log(`   ${colors.DIM}${colors.WHITE}Developed with ${colors.PINK}♡${colors.WHITE} by Zyuna Development${colors.RESET}`);
+    console.log(`   ${colors.DIM}${colors.WHITE}Developed with ${colors.PINK}♡${colors.WHITE} by Yuna Development${colors.RESET}`);
     console.log(`   ${colors.DIM}${colors.GRAY}Ready to bring music to your servers${colors.RESET}\n`);
     printSeparator();
     console.log();
@@ -231,11 +231,17 @@ async function healLavalinkNodes() {
                 printError(`[Lavalink Healer] Failed to add node ${nodeConfig.name}: ${err.message}`);
             }
         } else if (!existingNode.isConnected) {
+            const readyState = existingNode.ws?.readyState;
+            if (readyState === 0 || readyState === 1) continue;
             printInfo(`[Lavalink Healer] Reconnecting node ${nodeConfig.name}...`);
             try {
-                existingNode.reconnect();
-            } catch (_) {
-                try { existingNode.connect(); } catch (_) {}
+                if (existingNode.reconnectAttempt) {
+                    clearTimeout(existingNode.reconnectAttempt);
+                    existingNode.reconnectAttempt = null;
+                }
+                existingNode.connect();
+            } catch (err) {
+                printError(`[Lavalink Healer] Reconnect failed for ${nodeConfig.name}: ${err.message}`);
             }
         }
     }
@@ -279,7 +285,7 @@ client.poru.on('nodeError', (node, error) => {
 // Resilient Lavalink Watchdog: Auto-re-adds or reconnects any dropped nodes
 setInterval(() => {
     healLavalinkNodes().catch(() => {});
-}, 10000);
+}, 15000).unref();
 
 
 client.poru.on('playerCreate', (player) => {

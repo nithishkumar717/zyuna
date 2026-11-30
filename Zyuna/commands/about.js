@@ -75,7 +75,7 @@ module.exports = {
 
     container.addTextDisplayComponents(
       new TextDisplayBuilder().setContent(
-        `*Developed with ❤️ by Zyuna Development*`
+        `*Developed with ❤️ by Yuna Development*`
       )
     );
 
@@ -94,7 +94,7 @@ module.exports = {
 
         new ButtonBuilder()
           .setURL(supportUrl)
-          .setLabel(`Zyuna Development`)
+          .setLabel(`Yuna Development`)
           .setStyle(ButtonStyle.Link)
       )
     );
