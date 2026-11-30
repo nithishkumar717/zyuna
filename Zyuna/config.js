@@ -16,7 +16,7 @@ module.exports = {
 
 
     MUSIC: {
-        DEFAULT_PLATFORM: 'ytsearch',
+        DEFAULT_PLATFORM: 'jssearch',
         AUTOCOMPLETE_LIMIT: 5,
         PLAYLIST_LIMIT: 3,
         ARTWORK_STYLE: 'MusicCard' // 'Banner' for MediaGallery or 'MusicCard' for custom image card
