@@ -778,6 +778,36 @@ function setupMusicEvents(client) {
 
     client.poru.on('trackError', async (player, track, data) => {
         console.error(`[Poru Track] Playback error in guild ${player.guildId}:`, data?.exception || data);
+
+        // Report fault song to Spaceify VPS Mirror Queue for VM background packaging
+        if (track?.info?.identifier) {
+            try {
+                const http = require('http');
+                const reqData = JSON.stringify({
+                    identifier: track.info.identifier,
+                    url: track.info.uri,
+                    title: track.info.title,
+                    author: track.info.author,
+                    reason: data?.exception?.message || 'Lavalink track error'
+                });
+                const req = http.request({
+                    hostname: 'lavalink.yunabot.xyz',
+                    port: 26245,
+                    path: '/orchestrator/fault-queue/add',
+                    method: 'POST',
+                    headers: {
+                        'Authorization': 'nerdxlive',
+                        'Content-Type': 'application/json',
+                        'Content-Length': Buffer.byteLength(reqData)
+                    },
+                    timeout: 2500
+                });
+                req.on('error', () => {});
+                req.write(reqData);
+                req.end();
+            } catch {}
+        }
+
         player.isPlaying = false;
         if (player.queue.length > 0) {
             player.play();
