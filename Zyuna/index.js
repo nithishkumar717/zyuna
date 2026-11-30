@@ -215,35 +215,42 @@ client.poru = new Poru(client, nodes, {
     defaultPlatform: config.MUSIC.DEFAULT_PLATFORM,
     resumeKey: 'ZyunaMusicBot',
     resumeTimeout: 60,
-    reconnectTimeout: 5000,
+    reconnectTimeout: 1000,
     reconnectTries: Infinity,
 });
 
+let isHealingNodes = false;
+
 async function healLavalinkNodes() {
-    if (!client.poru || !client.poru.isActivated) return;
-    for (const nodeConfig of configuredNodes) {
-        const existingNode = client.poru.nodes.get(nodeConfig.name);
-        if (!existingNode) {
-            printInfo(`[Lavalink Healer] Re-registering node ${nodeConfig.name} into Poru...`);
-            try {
-                await client.poru.addNode(nodeConfig);
-            } catch (err) {
-                printError(`[Lavalink Healer] Failed to add node ${nodeConfig.name}: ${err.message}`);
-            }
-        } else if (!existingNode.isConnected) {
-            const readyState = existingNode.ws?.readyState;
-            if (readyState === 0 || readyState === 1) continue;
-            printInfo(`[Lavalink Healer] Reconnecting node ${nodeConfig.name}...`);
-            try {
-                if (existingNode.reconnectAttempt) {
-                    clearTimeout(existingNode.reconnectAttempt);
-                    existingNode.reconnectAttempt = null;
+    if (!client.poru || !client.poru.isActivated || isHealingNodes) return;
+    isHealingNodes = true;
+    try {
+        for (const nodeConfig of configuredNodes) {
+            const existingNode = client.poru.nodes.get(nodeConfig.name);
+            if (!existingNode) {
+                printInfo(`[Lavalink Healer] Re-registering node ${nodeConfig.name} into Poru...`);
+                try {
+                    await client.poru.addNode(nodeConfig);
+                } catch (err) {
+                    printError(`[Lavalink Healer] Failed to add node ${nodeConfig.name}: ${err.message}`);
                 }
-                existingNode.connect();
-            } catch (err) {
-                printError(`[Lavalink Healer] Reconnect failed for ${nodeConfig.name}: ${err.message}`);
+            } else if (!existingNode.isConnected) {
+                const readyState = existingNode.ws?.readyState;
+                if (readyState === 0 || readyState === 1) continue;
+                printInfo(`[Lavalink Healer] Reconnecting node ${nodeConfig.name}...`);
+                try {
+                    if (existingNode.reconnectAttempt) {
+                        clearTimeout(existingNode.reconnectAttempt);
+                        existingNode.reconnectAttempt = null;
+                    }
+                    existingNode.connect();
+                } catch (err) {
+                    printError(`[Lavalink Healer] Reconnect failed for ${nodeConfig.name}: ${err.message}`);
+                }
             }
         }
+    } finally {
+        isHealingNodes = false;
     }
 }
 
@@ -275,17 +282,17 @@ client.poru.on('nodeDisconnect', (node) => {
     printError(`LavaLink node disconnected: ${node.name}`);
     setTimeout(() => {
         healLavalinkNodes().catch(() => {});
-    }, 2000);
+    }, 1000);
 });
 
 client.poru.on('nodeError', (node, error) => {
     printError(`LavaLink node error (${node.name}): ${error.message}`);
 });
 
-// Resilient Lavalink Watchdog: Auto-re-adds or reconnects any dropped nodes
+// Resilient Lavalink Watchdog: Checks every 1s and reconnects any dropped nodes immediately
 setInterval(() => {
     healLavalinkNodes().catch(() => {});
-}, 15000).unref();
+}, 1000).unref();
 
 
 client.poru.on('playerCreate', (player) => {
