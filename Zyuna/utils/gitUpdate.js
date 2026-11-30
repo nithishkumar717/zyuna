@@ -4,8 +4,8 @@ const path = require('path');
 
 const DEFAULT_BRANCH = 'main';
 const GIT_TIMEOUT_MS = 60_000;
-const DEFAULT_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
-const DEFAULT_INITIAL_DELAY_MS = 5 * 60 * 1000; // 5 minutes
+const DEFAULT_INTERVAL_MS = 2 * 60 * 1000; // 2 minutes
+const DEFAULT_INITIAL_DELAY_MS = 2 * 60 * 1000; // 2 minutes
 
 let isUpdating = false;
 let watchdogTimer = null;
