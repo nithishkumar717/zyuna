@@ -9,9 +9,9 @@ module.exports = {
 
     LAVALINK: {
         HOSTS: process.env.LAVALINK_HOSTS || 'lavalink.yunabot.xyz',
-        PORTS: process.env.LAVALINK_PORTS || '26245',
+        PORTS: process.env.LAVALINK_PORTS || '443',
         PASSWORDS: process.env.LAVALINK_PASSWORDS || 'nerdxlive',
-        SECURES: process.env.LAVALINK_SECURES || 'false'
+        SECURES: process.env.LAVALINK_SECURES || 'true'
     },
 
 
