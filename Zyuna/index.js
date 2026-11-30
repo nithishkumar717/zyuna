@@ -260,15 +260,41 @@ client.poru.on('nodeConnect', (node) => {
         lavaLinkConnected(node);
         lavaLinkConnected = null; 
     }
-    // Self-healing: if any players exist, ensure their voice channel state is synced to the newly connected node
+    // Self-healing: force fresh Discord VOICE_SERVER_UPDATE for any players that survived a Render/node restart
     if (client.poru && client.poru.players) {
         for (const player of client.poru.players.values()) {
+            if (!player._wasDisconnected) continue;
+            player._wasDisconnected = false;
+
+            const hasAudio = Boolean(player.currentTrack || player.queue.length > 0);
+            if (!hasAudio) {
+                printInfo(`[Lavalink Healer] Clearing stale idle player for guild ${player.guildId} after reconnect.`);
+                try { player.destroy(); } catch {}
+                continue;
+            }
+
             if (player.voiceChannel) {
-                printInfo(`[Lavalink Healer] Re-synchronizing voice connection for guild ${player.guildId}...`);
-                player.connect();
-                if (!player.isPlaying && player.queue.length > 0) {
-                    player.play();
+                const guild = client.guilds.cache.get(player.guildId);
+                printInfo(`[Lavalink Healer] Re-syncing voice gateway for guild ${player.guildId}...`);
+                if (guild?.shard) {
+                    try {
+                        guild.shard.send({
+                            op: 4,
+                            d: { guild_id: player.guildId, channel_id: null, self_mute: false, self_deaf: true }
+                        });
+                    } catch {}
                 }
+                setTimeout(() => {
+                    try {
+                        player.isConnected = false;
+                        player.connect();
+                        if (!player.isPlaying && (player.currentTrack || player.queue.length > 0)) {
+                            setTimeout(() => {
+                                try { player.play(); } catch {}
+                            }, 500);
+                        }
+                    } catch {}
+                }, 400);
             }
         }
     }
@@ -280,6 +306,11 @@ client.poru.on('nodeReconnect', (node) => {
 
 client.poru.on('nodeDisconnect', (node) => {
     printError(`LavaLink node disconnected: ${node.name}`);
+    if (client.poru && client.poru.players) {
+        for (const player of client.poru.players.values()) {
+            player._wasDisconnected = true;
+        }
+    }
     setTimeout(() => {
         healLavalinkNodes().catch(() => {});
     }, 1000);
