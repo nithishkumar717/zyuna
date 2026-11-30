@@ -779,10 +779,10 @@ function setupMusicEvents(client) {
     client.poru.on('trackError', async (player, track, data) => {
         console.error(`[Poru Track] Playback error in guild ${player.guildId}:`, data?.exception || data);
 
-        // Report fault song to Spaceify VPS Mirror Queue for VM background packaging
+        // Report fault song to Render Orchestrator Mirror Queue for VM background packaging
         if (track?.info?.identifier) {
             try {
-                const http = require('http');
+                const https = require('https');
                 const reqData = JSON.stringify({
                     identifier: track.info.identifier,
                     url: track.info.uri,
@@ -790,9 +790,9 @@ function setupMusicEvents(client) {
                     author: track.info.author,
                     reason: data?.exception?.message || 'Lavalink track error'
                 });
-                const req = http.request({
-                    hostname: 'lavalink.yunabot.xyz',
-                    port: 26245,
+                const req = https.request({
+                    hostname: 'lavalink-own-maintanance-app.onrender.com',
+                    port: 443,
                     path: '/orchestrator/fault-queue/add',
                     method: 'POST',
                     headers: {
