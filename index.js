@@ -1,11 +1,12 @@
 // Standalone VPS entrypoint: upload ONLY this file (`index.js`) to a fresh VPS.
-// On startup it pulls the entire repository from GitHub, installs production
-// dependencies if missing, and launches ./Zyuna/index.js.
+// On every startup it synchronizes the project from GitHub, repairs missing
+// production dependencies, and launches ./Zyuna/index.js.
 // Uses only Node.js built-in modules so it can run before `npm install`.
 
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
+const http = require('http');
 const { execFileSync } = require('child_process');
 
 const ROOT_DIR = __dirname;
@@ -43,6 +44,16 @@ function ensureOriginRemote(repoUrl, cwd = ROOT_DIR) {
     } catch {
         runGit(['remote', 'add', 'origin', repoUrl], cwd);
     }
+}
+
+function safeErrorMessage(error, repoUrl) {
+    let message = error?.message || String(error);
+    if (error?.stderr) message += `: ${String(error.stderr).trim()}`;
+    if (error?.stdout) message += `: ${String(error.stdout).trim()}`;
+    if (repoUrl) message = message.split(repoUrl).join('[configured Git repository]');
+    return message
+        .replace(/https?:\/\/[^\s/@]+:[^\s/@]+@/gi, 'https://[redacted]@')
+        .replace(/\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, '[redacted GitHub token]');
 }
 
 function buildTarballUrl(repoUrl, branch) {
@@ -98,27 +109,31 @@ async function pullViaTarball(repoUrl, branch, cwd) {
 async function ensureRepository(cwd = ROOT_DIR) {
     const gitDir = path.join(cwd, '.git');
     const entryFile = path.join(cwd, 'Zyuna', 'index.js');
-
-    if (fs.existsSync(entryFile) && (fs.existsSync(gitDir) || !hasGit())) {
-        return false;
-    }
-
     const repoUrl = (process.env.GIT_REPO_URL || DEFAULT_REPO_URL).trim();
     const branch = (process.env.GIT_BRANCH || DEFAULT_BRANCH).trim();
 
-    console.log(`[Bootstrap] Project files not found. Pulling ${repoUrl} (${branch})...`);
+    console.log(`[Bootstrap] Synchronizing the latest project from Git (branch: ${branch})...`);
 
     if (hasGit()) {
         if (!fs.existsSync(gitDir)) {
             runGit(['init'], cwd);
         }
         ensureOriginRemote(repoUrl, cwd);
-        runGit(['fetch', 'origin', branch], cwd);
-        // Force-checkout overwrites the uploaded standalone index.js with the tracked copy
-        // while leaving untracked files such as .env and database/ untouched.
+        runGit(['fetch', '--depth=1', 'origin', branch], cwd);
+        // The requested startup behavior is to run the current public main branch.
+        // Force-checkout refreshes tracked code while leaving ignored .env and DB files alone.
         runGit(['checkout', '-f', '-B', branch, `origin/${branch}`], cwd);
     } else {
+        // A partial upload can also contain Zyuna/index.js, so never treat that file
+        // alone as proof that the rest of the project is present.
         await pullViaTarball(repoUrl, branch, cwd);
+    }
+
+    if (!fs.existsSync(entryFile)) {
+        throw new Error(`Git update completed, but the project entry file is missing: ${path.relative(cwd, entryFile)}`);
+    }
+    if (!fs.existsSync(path.join(cwd, 'package.json'))) {
+        throw new Error('Git update completed, but package.json is missing from the project root.');
     }
 
     console.log('[Bootstrap] Repository files pulled successfully.');
@@ -127,19 +142,21 @@ async function ensureRepository(cwd = ROOT_DIR) {
 
 function ensureDependencies(cwd = ROOT_DIR) {
     const pkgFile = path.join(cwd, 'package.json');
-    const requiredModules = [
-        'discord.js',
-        'poru',
-        'dotenv',
-        'sequelize',
-        'sqlite3',
-        'better-sqlite3',
-        '@napi-rs/canvas',
-    ];
-
     if (!fs.existsSync(pkgFile)) {
         return false;
     }
+
+    let packageConfig;
+    try {
+        packageConfig = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+    } catch (error) {
+        throw new Error(`Could not read package.json: ${error.message}`);
+    }
+    const requiredModules = Object.keys({
+        ...(packageConfig.dependencies || {}),
+        ...(packageConfig.optionalDependencies || {}),
+    });
+    if (requiredModules.length === 0) return false;
 
     const checkScript = `
         for (const name of ${JSON.stringify(requiredModules)}) {
@@ -174,7 +191,7 @@ function ensureDependencies(cwd = ROOT_DIR) {
 
     console.log('[Bootstrap] Repairing production dependencies and SQLite native bindings...');
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    execFileSync(npmCmd, ['install', '--omit=dev'], {
+    execFileSync(npmCmd, ['install', '--omit=dev', '--no-audit', '--no-fund'], {
         cwd,
         stdio: 'inherit',
         timeout: 300_000,
@@ -202,14 +219,49 @@ async function bootstrap(cwd = ROOT_DIR, options = {}) {
     }
 }
 
+function startRenderHealthServer() {
+    if (!process.env.PORT) return null;
+
+    const port = Number(process.env.PORT);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error(`Invalid PORT value for Render health server: ${process.env.PORT}`);
+    }
+
+    const server = http.createServer((request, response) => {
+        const pathname = new URL(request.url || '/', 'http://localhost').pathname;
+        if (!['GET', 'HEAD'].includes(request.method) || !['/', '/health', '/healthz'].includes(pathname)) {
+            response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+            response.end('Not found\n');
+            return;
+        }
+
+        response.writeHead(200, {
+            'content-type': 'text/plain; charset=utf-8',
+            'cache-control': 'no-store',
+        });
+        response.end(request.method === 'HEAD' ? undefined : 'OK\n');
+    });
+
+    server.once('error', (error) => {
+        console.error(`[Render] Health server failed to bind on port ${port}: ${error.message}`);
+        process.exit(1);
+    });
+    server.listen(port, '0.0.0.0', () => {
+        console.log(`[Render] Health endpoint listening on 0.0.0.0:${port}`);
+    });
+
+    return server;
+}
+
 if (require.main === module) {
+    startRenderHealthServer();
     (async () => {
         try {
             await bootstrap(ROOT_DIR);
             require(path.join(ROOT_DIR, 'Zyuna', 'index.js'));
         } catch (error) {
-            const stderr = error?.stderr ? String(error.stderr).trim() : '';
-            console.error('[Bootstrap] Fatal startup error:', error?.message || error);
+            const stderr = error?.stderr ? safeErrorMessage({ stderr: error.stderr }, process.env.GIT_REPO_URL || DEFAULT_REPO_URL) : '';
+            console.error('[Bootstrap] Fatal startup error:', safeErrorMessage(error, process.env.GIT_REPO_URL || DEFAULT_REPO_URL));
             if (stderr) {
                 console.error('[Bootstrap] Details:', stderr);
             }

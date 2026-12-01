@@ -1,0 +1,23 @@
+services:
+  - type: worker
+    name: zyuna-music-bot
+    runtime: node
+    region: virginia
+    plan: 0.5c-512mb
+    buildCommand: npm install --omit=dev --no-audit --no-fund
+    startCommand: node index.js
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: CLIENT_ID
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: LAVALINK_HOSTS
+        value: lavalink.yunabot.xyz
+      - key: LAVALINK_PORTS
+        value: "443"
+      - key: LAVALINK_PASSWORDS
+        sync: false
+      - key: LAVALINK_SECURES
+        value: "true"
