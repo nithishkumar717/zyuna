@@ -127,17 +127,52 @@ async function ensureRepository(cwd = ROOT_DIR) {
 
 function ensureDependencies(cwd = ROOT_DIR) {
     const pkgFile = path.join(cwd, 'package.json');
-    const nodeModulesDir = path.join(cwd, 'node_modules');
-    const requiredModules = ['discord.js', 'poru', 'dotenv'];
-    const allPresent = requiredModules.every((mod) =>
-        fs.existsSync(path.join(nodeModulesDir, mod))
-    );
+    const requiredModules = [
+        'discord.js',
+        'poru',
+        'dotenv',
+        'sequelize',
+        'sqlite3',
+        'better-sqlite3',
+        '@napi-rs/canvas',
+    ];
 
-    if (!fs.existsSync(pkgFile) || allPresent) {
+    if (!fs.existsSync(pkgFile)) {
         return false;
     }
 
-    console.log('[Bootstrap] Installing production dependencies (npm install --omit=dev)...');
+    const checkScript = `
+        for (const name of ${JSON.stringify(requiredModules)}) {
+            try {
+                require(name);
+            } catch (error) {
+                console.error(name + ': ' + (error?.message || error));
+                process.exitCode = 1;
+            }
+        }
+    `;
+    const dependenciesLoad = () => {
+        try {
+            execFileSync(process.execPath, ['-e', checkScript], {
+                cwd,
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'pipe'],
+                timeout: 30_000,
+            });
+            return true;
+        } catch (error) {
+            const detail = error?.stderr ? String(error.stderr).trim() : '';
+            const signal = error?.signal ? ` (signal ${error.signal})` : '';
+            console.warn(`[Bootstrap] Runtime dependency check failed${signal}${detail ? `: ${detail.slice(0, 1200)}` : '.'}`);
+            return false;
+        }
+    };
+
+    if (dependenciesLoad()) {
+        return false;
+    }
+
+    console.log('[Bootstrap] Repairing production dependencies and SQLite native bindings...');
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     execFileSync(npmCmd, ['install', '--omit=dev'], {
         cwd,
@@ -145,6 +180,17 @@ function ensureDependencies(cwd = ROOT_DIR) {
         timeout: 300_000,
         shell: process.platform === 'win32',
     });
+    execFileSync(npmCmd, ['rebuild', 'sqlite3', 'better-sqlite3'], {
+        cwd,
+        stdio: 'inherit',
+        timeout: 300_000,
+        shell: process.platform === 'win32',
+    });
+    if (!dependenciesLoad()) {
+        throw new Error(
+            'Production dependencies still fail to load after repair. Check that npm install scripts for the pinned SQLite versions are allowed.'
+        );
+    }
     console.log('[Bootstrap] Dependencies installed.');
     return true;
 }

@@ -13,6 +13,10 @@
   "author": "Nithish (Nerdxlive)",
   "license": "ISC",
   "description": "Zyuna Music Bot with LavaLink",
+  "allowScripts": {
+    "better-sqlite3@12.11.1": true,
+    "sqlite3@5.1.7": true
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nithishkumar717/zyuna.git"
