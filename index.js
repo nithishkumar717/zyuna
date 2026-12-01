@@ -1,10 +1,12 @@
-// Standalone VPS entrypoint: bootstraps the repository from Git if missing,
-// installs production dependencies if needed, and launches ./Zyuna/index.js.
+// Standalone VPS entrypoint: upload ONLY this file (`index.js`) to a fresh VPS.
+// On startup it pulls the entire repository from GitHub, installs production
+// dependencies if missing, and launches ./Zyuna/index.js.
 // Uses only Node.js built-in modules so it can run before `npm install`.
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const { execFileSync } = require('child_process');
 
 const ROOT_DIR = __dirname;
 const DEFAULT_REPO_URL = 'https://github.com/nithishkumar717/zyuna.git';
@@ -25,6 +27,15 @@ function runGit(args, cwd = ROOT_DIR) {
     });
 }
 
+function hasGit() {
+    try {
+        execFileSync('git', ['--version'], { stdio: 'ignore', timeout: 10_000 });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 function ensureOriginRemote(repoUrl, cwd = ROOT_DIR) {
     try {
         runGit(['remote', 'get-url', 'origin'], cwd);
@@ -34,28 +45,81 @@ function ensureOriginRemote(repoUrl, cwd = ROOT_DIR) {
     }
 }
 
-function ensureRepository(cwd = ROOT_DIR) {
+function buildTarballUrl(repoUrl, branch) {
+    const match = repoUrl.match(/github\.com[/:]([^/]+)\/([^/.]+?)(?:\.git)?$/i);
+    if (!match) {
+        throw new Error(`Cannot derive tarball URL from non-GitHub repo: ${repoUrl}`);
+    }
+    const [, owner, repo] = match;
+    return `https://codeload.github.com/${owner}/${repo}/tar.gz/refs/heads/${encodeURIComponent(branch)}`;
+}
+
+function downloadFile(url, destPath, redirects = 0) {
+    return new Promise((resolve, reject) => {
+        if (redirects > 5) {
+            return reject(new Error('Too many HTTP redirects while downloading repository archive.'));
+        }
+        https.get(url, { headers: { 'User-Agent': 'Zyuna-Bootstrap/1.0' } }, (res) => {
+            if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+                res.resume();
+                return resolve(downloadFile(res.headers.location, destPath, redirects + 1));
+            }
+            if (res.statusCode !== 200) {
+                res.resume();
+                return reject(new Error(`HTTP ${res.statusCode} downloading ${url}`));
+            }
+            const fileStream = fs.createWriteStream(destPath);
+            res.pipe(fileStream);
+            fileStream.on('finish', () => fileStream.close(resolve));
+            fileStream.on('error', (err) => {
+                fs.rmSync(destPath, { force: true });
+                reject(err);
+            });
+        }).on('error', reject);
+    });
+}
+
+async function pullViaTarball(repoUrl, branch, cwd) {
+    const tarballUrl = buildTarballUrl(repoUrl, branch);
+    const tmpArchive = path.join(cwd, `.zyuna-bootstrap-${Date.now()}.tar.gz`);
+    console.log(`[Bootstrap] git not found. Downloading archive ${tarballUrl}...`);
+    try {
+        await downloadFile(tarballUrl, tmpArchive);
+        execFileSync('tar', ['-xzf', tmpArchive, '--strip-components=1', '-C', cwd], {
+            cwd,
+            stdio: 'inherit',
+            timeout: 120_000,
+        });
+    } finally {
+        fs.rmSync(tmpArchive, { force: true });
+    }
+}
+
+async function ensureRepository(cwd = ROOT_DIR) {
     const gitDir = path.join(cwd, '.git');
     const entryFile = path.join(cwd, 'Zyuna', 'index.js');
 
-    if (fs.existsSync(gitDir) && fs.existsSync(entryFile)) {
+    if (fs.existsSync(entryFile) && (fs.existsSync(gitDir) || !hasGit())) {
         return false;
     }
 
     const repoUrl = (process.env.GIT_REPO_URL || DEFAULT_REPO_URL).trim();
     const branch = (process.env.GIT_BRANCH || DEFAULT_BRANCH).trim();
 
-    console.log(`[Bootstrap] Repository not found. Pulling ${repoUrl} (${branch})...`);
+    console.log(`[Bootstrap] Project files not found. Pulling ${repoUrl} (${branch})...`);
 
-    if (!fs.existsSync(gitDir)) {
-        runGit(['init'], cwd);
+    if (hasGit()) {
+        if (!fs.existsSync(gitDir)) {
+            runGit(['init'], cwd);
+        }
+        ensureOriginRemote(repoUrl, cwd);
+        runGit(['fetch', 'origin', branch], cwd);
+        // Force-checkout overwrites the uploaded standalone index.js with the tracked copy
+        // while leaving untracked files such as .env and database/ untouched.
+        runGit(['checkout', '-f', '-B', branch, `origin/${branch}`], cwd);
+    } else {
+        await pullViaTarball(repoUrl, branch, cwd);
     }
-
-    ensureOriginRemote(repoUrl, cwd);
-    runGit(['fetch', 'origin', branch], cwd);
-    // Force-checkout overwrites the uploaded standalone index.js with the tracked copy
-    // while leaving untracked files such as .env and database/ untouched.
-    runGit(['checkout', '-f', '-B', branch, `origin/${branch}`], cwd);
 
     console.log('[Bootstrap] Repository files pulled successfully.');
     return true;
@@ -64,8 +128,12 @@ function ensureRepository(cwd = ROOT_DIR) {
 function ensureDependencies(cwd = ROOT_DIR) {
     const pkgFile = path.join(cwd, 'package.json');
     const nodeModulesDir = path.join(cwd, 'node_modules');
+    const requiredModules = ['discord.js', 'poru', 'dotenv'];
+    const allPresent = requiredModules.every((mod) =>
+        fs.existsSync(path.join(nodeModulesDir, mod))
+    );
 
-    if (!fs.existsSync(pkgFile) || fs.existsSync(nodeModulesDir)) {
+    if (!fs.existsSync(pkgFile) || allPresent) {
         return false;
     }
 
@@ -81,25 +149,27 @@ function ensureDependencies(cwd = ROOT_DIR) {
     return true;
 }
 
-function bootstrap(cwd = ROOT_DIR, options = {}) {
-    ensureRepository(cwd);
+async function bootstrap(cwd = ROOT_DIR, options = {}) {
+    await ensureRepository(cwd);
     if (!options.skipInstall) {
         ensureDependencies(cwd);
     }
 }
 
 if (require.main === module) {
-    try {
-        bootstrap(ROOT_DIR);
-        require(path.join(ROOT_DIR, 'Zyuna', 'index.js'));
-    } catch (error) {
-        const stderr = error?.stderr ? String(error.stderr).trim() : '';
-        console.error('[Bootstrap] Fatal startup error:', error?.message || error);
-        if (stderr) {
-            console.error('[Bootstrap] Details:', stderr);
+    (async () => {
+        try {
+            await bootstrap(ROOT_DIR);
+            require(path.join(ROOT_DIR, 'Zyuna', 'index.js'));
+        } catch (error) {
+            const stderr = error?.stderr ? String(error.stderr).trim() : '';
+            console.error('[Bootstrap] Fatal startup error:', error?.message || error);
+            if (stderr) {
+                console.error('[Bootstrap] Details:', stderr);
+            }
+            process.exit(1);
         }
-        process.exit(1);
-    }
+    })();
 }
 
 module.exports = {
