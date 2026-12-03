@@ -2,6 +2,7 @@ const { ContainerBuilder, TextDisplayBuilder, SectionBuilder, ThumbnailBuilder, 
 const { hexToDecimal } = require('../helpers/colorHelper');
 const { MusicCard } = require('../helpers/MusicCard');
 const { normalizeTitle, resolveAutoplayTracks } = require('../helpers/autoplayEngine');
+const { resyncVoiceConnection } = require('../helpers/musicHelpers');
 const Favorite = require('../../database/models/Favorite');
 const AutoplaySetting = require('../../database/models/AutoplaySetting');
 const TwentyFourSeven = require('../../database/models/TwentyFourSeven');
@@ -824,6 +825,15 @@ function setupMusicEvents(client) {
     client.poru.on('trackStuck', async (player, track, data) => {
         console.warn(`[Poru Track] Track stuck in guild ${player.guildId} at ${data?.thresholdMs || 0}ms. Auto-skipping...`);
         player.skip();
+    });
+
+    client.poru.on('socketClosed', async (player, data) => {
+        const code = data?.code;
+        if (!player || (code !== 4015 && code !== 4006)) return;
+        const guild = client.guilds.cache.get(player.guildId);
+        if (!guild || !player.voiceChannel) return;
+        console.warn(`[Poru Voice] Voice socket closed (code ${code}) in guild ${player.guildId}. Resyncing voice gateway...`);
+        await resyncVoiceConnection(guild, player, Boolean(player.currentTrack || player.queue.length > 0));
     });
 }
 

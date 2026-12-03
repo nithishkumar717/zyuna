@@ -120,11 +120,86 @@ function validatePlayQuery(query) {
     };
 }
 
+const voiceResyncCooldowns = new Map();
+
+/**
+ * Forces Discord Gateway (op:4) leave/rejoin to obtain a fresh VOICE_SERVER_UPDATE
+ * when Lavalink's voice socket was lost or stale across a node/proxy restart.
+ */
+async function resyncVoiceConnection(guild, player, resumePlayback = false) {
+    if (!guild || !player || !player.voiceChannel) return false;
+    const now = Date.now();
+    const last = voiceResyncCooldowns.get(guild.id) || 0;
+    if (now - last < 3000) return false;
+    voiceResyncCooldowns.set(guild.id, now);
+
+    try {
+        if (guild.shard) {
+            guild.shard.send({
+                op: 4,
+                d: { guild_id: guild.id, channel_id: null, self_mute: false, self_deaf: true }
+            });
+        }
+    } catch {}
+
+    await new Promise((r) => setTimeout(r, 400));
+
+    try {
+        player.isConnected = false;
+        player.connect();
+        await new Promise((r) => setTimeout(r, 600));
+        if (resumePlayback && !player.isPlaying && (player.currentTrack || player.queue.length > 0)) {
+            player.play();
+        }
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Verifies Lavalink actually holds a live Discord voice connection when the bot is already in VC.
+ * If stale (`state.connected === false` or player missing), resyncs Discord voice before playing.
+ */
+async function ensureHealthyVoiceConnection(player, guild, voiceChannelId) {
+    if (!player) return;
+    if (voiceChannelId && !player.voiceChannel) {
+        player.voiceChannel = voiceChannelId;
+    }
+
+    const botInVc = Boolean(guild?.members?.me?.voice?.channelId);
+    if (!player.isConnected && !botInVc) {
+        player.connect();
+        await new Promise((r) => setTimeout(r, 400));
+        return;
+    }
+
+    if (botInVc && player.node?.sessionId && player.node?.rest?.get) {
+        try {
+            const remotePlayer = await Promise.race([
+                player.node.rest.get(`/v4/sessions/${player.node.sessionId}/players/${guild.id}`),
+                new Promise((r) => setTimeout(() => r(null), 1500))
+            ]);
+            if (remotePlayer && remotePlayer.state && remotePlayer.state.connected === true) {
+                return;
+            }
+            // Player missing or voice disconnected on Lavalink while Discord still shows bot in VC
+            await resyncVoiceConnection(guild, player, false);
+        } catch {
+            if (!player.isConnected) player.connect();
+        }
+    } else if (!player.isConnected) {
+        player.connect();
+    }
+}
+
 module.exports = {
     formatDuration,
     createProgressBar,
     hasControlPermission,
     validatePlayQuery,
-    UNSUPPORTED_URL_MESSAGE
+    UNSUPPORTED_URL_MESSAGE,
+    resyncVoiceConnection,
+    ensureHealthyVoiceConnection
 };
 

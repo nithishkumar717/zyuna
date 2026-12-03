@@ -220,11 +220,13 @@ client.poru = new Poru(client, nodes, {
 });
 
 let isHealingNodes = false;
+const nodeReconnectCooldowns = new Map();
 
 async function healLavalinkNodes() {
     if (!client.poru || !client.poru.isActivated || isHealingNodes) return;
     isHealingNodes = true;
     try {
+        const now = Date.now();
         for (const nodeConfig of configuredNodes) {
             const existingNode = client.poru.nodes.get(nodeConfig.name);
             if (!existingNode) {
@@ -237,6 +239,9 @@ async function healLavalinkNodes() {
             } else if (!existingNode.isConnected) {
                 const readyState = existingNode.ws?.readyState;
                 if (readyState === 0 || readyState === 1) continue;
+                const lastTry = nodeReconnectCooldowns.get(nodeConfig.name) || 0;
+                if (now - lastTry < 5000) continue;
+                nodeReconnectCooldowns.set(nodeConfig.name, now);
                 printInfo(`[Lavalink Healer] Reconnecting node ${nodeConfig.name}...`);
                 try {
                     if (existingNode.reconnectAttempt) {

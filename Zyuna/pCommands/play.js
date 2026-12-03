@@ -1,5 +1,5 @@
 const { ContainerBuilder, TextDisplayBuilder, MessageFlags } = require('discord.js');
-const { formatDuration, validatePlayQuery } = require('../helpers/musicHelpers');
+const { formatDuration, validatePlayQuery, ensureHealthyVoiceConnection } = require('../helpers/musicHelpers');
 const { hexToDecimal } = require('../helpers/colorHelper');
 const { resolveMusicQuery } = require('../helpers/musicTrackResolver');
 const config = require('../config');
@@ -96,9 +96,7 @@ module.exports = {
                 deaf: true,
             });
 
-            if (!player.isConnected) {
-                player.connect();
-            }
+            await ensureHealthyVoiceConnection(player, guild, member.voice.channel.id);
 
             if (player.autoplayEnabled === undefined) player.autoplayEnabled = false;
 
@@ -168,9 +166,7 @@ module.exports = {
             deaf: true,
         });
 
-        if (!player.isConnected) {
-            player.connect();
-        }
+        await ensureHealthyVoiceConnection(player, guild, member.voice.channel.id);
 
         if (player.autoplayEnabled === undefined) player.autoplayEnabled = false;
 
