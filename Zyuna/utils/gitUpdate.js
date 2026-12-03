@@ -295,8 +295,16 @@ function restartBot(client = null, reason = 'git-update') {
     process.exit(0);
 }
 
+function isAutoGitWatcherEnabled() {
+    if (process.env.AUTO_GIT_WATCHER !== undefined) {
+        return process.env.AUTO_GIT_WATCHER.trim().toLowerCase() === 'true';
+    }
+    // Render redeploys automatically on git push; in-container restarts can collide on PORT or spike 512MB RAM.
+    return process.env.RENDER !== 'true';
+}
+
 function runStartupAutoPull() {
-    if ((process.env.AUTO_GIT_WATCHER || 'true').trim().toLowerCase() !== 'true') {
+    if (!isAutoGitWatcherEnabled()) {
         return;
     }
 
@@ -313,8 +321,8 @@ function runStartupAutoPull() {
 }
 
 function startGitWatchdog(client, options = {}) {
-    if ((process.env.AUTO_GIT_WATCHER || 'true').trim().toLowerCase() !== 'true') {
-        console.log('\x1b[90m◈ [Git Watcher] Disabled via AUTO_GIT_WATCHER.\x1b[0m');
+    if (!isAutoGitWatcherEnabled()) {
+        console.log('\x1b[90m◈ [Git Watcher] Disabled (AUTO_GIT_WATCHER=false or Render runtime).\x1b[0m');
         return;
     }
 

@@ -1,4 +1,4 @@
-const { Client, GatewayIntentBits, Collection, REST, Routes } = require('discord.js');
+const { Client, GatewayIntentBits, Collection, REST, Routes, Options } = require('discord.js');
 const { Poru } = require('poru');
 const { patchPoruRest } = require('./utils/patchPoru');
 patchPoruRest();
@@ -96,7 +96,23 @@ const client = new Client({
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.GuildMembers,
         GatewayIntentBits.GuildVoiceStates
-    ]
+    ],
+    makeCache: Options.cacheWithLimits({
+        ...Options.DefaultMakeCacheSettings,
+        MessageManager: 25,
+        ReactionManager: 0,
+        GuildScheduledEventManager: 0,
+        ThreadManager: 25,
+        PresenceManager: 0,
+        StageInstanceManager: 0,
+    }),
+    sweepers: {
+        ...Options.DefaultSweeperSettings,
+        messages: {
+            interval: 300,
+            lifetime: 900,
+        },
+    },
 });
 
 client.commands = new Collection();
@@ -518,20 +534,25 @@ client.on('error', (error) => {
 });
 
 process.on('unhandledRejection', (error) => {
-    printError(`Unhandled rejection: ${error.message}`);
+    printError(`Unhandled rejection: ${error?.message || error}`);
 });
 
 process.on('uncaughtException', (error) => {
-    printError(`Uncaught exception: ${error.message}`);
+    printError(`Uncaught exception: ${error?.message || error}`);
     process.exit(1);
 });
 
-process.on('SIGINT', () => {
-    console.log(`\n${colors.YELLOW}⚠${colors.RESET}  Received SIGINT, shutting down gracefully...`);
+function gracefulShutdown(signal) {
+    console.log(`\n${colors.YELLOW}⚠${colors.RESET}  Received ${signal}, shutting down gracefully...`);
     stopGitWatchdog();
-    client.destroy();
+    try {
+        client.destroy();
+    } catch {}
     process.exit(0);
-});
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
 printLoading('Discord authentication');
 client.login(config.BOT_TOKEN).catch((error) => {

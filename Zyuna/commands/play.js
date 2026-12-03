@@ -75,6 +75,9 @@ module.exports = {
                 name: `${choice.info.title.length > 85 ? choice.info.title.slice(0, 82) + '…' : choice.info.title} [${formatDuration(choice.info.length)}]`,
                 value: choice.info.uri,
             }));
+            if (searchCache.size >= 100) {
+                searchCache.delete(searchCache.keys().next().value);
+            }
             searchCache.set(focusedValue, choices);
             return interaction.respond(choices);
         } catch (e) {
