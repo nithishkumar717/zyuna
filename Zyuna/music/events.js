@@ -12,12 +12,36 @@ const emojis = require('../emojis.json');
 
 const musicCard = new MusicCard();
 
+async function updateVoiceChannelStatus(client, player, statusText) {
+    const channelId = player?.voiceChannel || player?._voiceStatusChannelId;
+    if (!channelId || !client?.rest) return;
+
+    if (player?.voiceChannel) {
+        player._voiceStatusChannelId = player.voiceChannel;
+    }
+
+    const cleanStatus = typeof statusText === 'string' ? statusText.trim() : '';
+    const truncated = cleanStatus.length > 500 ? `${cleanStatus.slice(0, 497)}...` : cleanStatus;
+
+    try {
+        await client.rest.put(`/channels/${channelId}/voice-status`, {
+            body: { status: truncated || null },
+        });
+    } catch {
+        // Ignore missing Set Voice Channel Status permission or unsupported channels
+    }
+}
+
 function setupMusicEvents(client) {
     client.poru.on('trackStart', async (player, track) => {
         const channel = client.channels.cache.get(player.textChannel);
         if (!channel) return;
 
         player._lastPlayedTrack = track;
+
+        const trackTitle = String(track?.info?.title || 'Unknown Track').trim();
+        const zyunaEmoji = emojis.brand || emojis.music || '🎵';
+        updateVoiceChannelStatus(client, player, `${zyunaEmoji} ${trackTitle}`);
 
         if (!player._autoplayLoaded) {
             player._autoplayLoaded = true;
@@ -672,7 +696,10 @@ function setupMusicEvents(client) {
             }
         }
 
-        if (!player.autoplayEnabled) return;
+        if (!player.autoplayEnabled) {
+            updateVoiceChannelStatus(client, player, null);
+            return;
+        }
 
         let lastTrack = player._lastPlayedTrack || player.currentTrack;
         
@@ -762,6 +789,7 @@ function setupMusicEvents(client) {
     });
 
     client.poru.on('playerDestroy', (player) => {
+        updateVoiceChannelStatus(client, player, null);
         if (player.updateInterval) clearInterval(player.updateInterval);
         if (player.buttonCollector) {
             try {
