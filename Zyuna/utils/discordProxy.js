@@ -1,8 +1,9 @@
 /**
  * 7-VM Rotating Discord REST Proxy for discord.js (@discordjs/rest makeRequest)
  *
- * Distributes Discord REST traffic round-robin across all 7 Instabox VM proxies
- * (plus Render cluster proxy fallback) with automatic cooldown and direct fallback.
+ * Uses Render only as a lightweight control-plane "Mind" (/bot-proxy/endpoints, <1 KB every 5m)
+ * while routing 100% of Discord REST traffic directly across the 7 Instabox VMs
+ * (0 bytes of proxy egress on Render), with automatic cooldown & direct fallback.
  */
 
 const DEFAULT_PROXY_ENDPOINTS = [
@@ -13,16 +14,23 @@ const DEFAULT_PROXY_ENDPOINTS = [
     'https://24622-agrbeg6pdzj345hymhk3bizjhq.instabox.tech/discord-proxy/api',
     'https://24622-agrbehunbwnlfbp3mjwn3mapii.instabox.tech/discord-proxy/api',
     'https://24622-agrbeied33fabnmbs3ggvd3h5m.instabox.tech/discord-proxy/api',
-    'https://lavalink.yunabot.xyz/discord-proxy/api',
 ];
+
+const DEFAULT_MIND_ENDPOINTS_URL = 'https://lavalink.yunabot.xyz/bot-proxy/endpoints';
+const MIND_REFRESH_MS = 5 * 60 * 1000;
 
 const cooldowns = new Map();
 let rrIndex = 0;
+let dynamicEndpoints = null;
+let lastMindSyncAt = 0;
+let mindSyncInFlight = false;
 
 function getProxyEndpoints() {
     const raw = (process.env.DISCORD_PROXY_URLS || '').trim();
-    if (!raw) return DEFAULT_PROXY_ENDPOINTS;
-    return raw.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+    if (raw) {
+        return raw.split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean);
+    }
+    return dynamicEndpoints && dynamicEndpoints.length > 0 ? dynamicEndpoints : DEFAULT_PROXY_ENDPOINTS;
 }
 
 function getProxyKey() {
@@ -36,6 +44,36 @@ function isProxyEnabled() {
     return flag !== 'false' && flag !== '0' && flag !== 'off';
 }
 
+function maybeSyncFromMind(proxyKey) {
+    if ((process.env.DISCORD_PROXY_URLS || '').trim()) return;
+    const now = Date.now();
+    if (mindSyncInFlight || now - lastMindSyncAt < MIND_REFRESH_MS) return;
+    const mindUrl = (process.env.DISCORD_PROXY_MIND_URL || DEFAULT_MIND_ENDPOINTS_URL).trim();
+    if (!mindUrl) return;
+
+    mindSyncInFlight = true;
+    lastMindSyncAt = now;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+
+    globalThis.fetch(mindUrl, {
+        headers: { 'x-proxy-key': proxyKey },
+        signal: controller.signal,
+    })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+            if (data && Array.isArray(data.endpoints) && data.endpoints.length > 0) {
+                const list = data.endpoints.map((e) => e.discord_api).filter(Boolean);
+                if (list.length > 0) dynamicEndpoints = list;
+            }
+        })
+        .catch(() => {})
+        .finally(() => {
+            clearTimeout(timer);
+            mindSyncInFlight = false;
+        });
+}
+
 function pickOrderedEndpoints(endpoints) {
     const now = Date.now();
     const start = rrIndex % endpoints.length;
@@ -47,13 +85,15 @@ function pickOrderedEndpoints(endpoints) {
 }
 
 function createRotatingDiscordMakeRequest() {
-    const endpoints = getProxyEndpoints();
     const proxyKey = getProxyKey();
 
     return async function rotatingMakeRequest(url, init = {}) {
+        const endpoints = getProxyEndpoints();
         if (!isProxyEnabled() || !endpoints.length || typeof url !== 'string' || !url.startsWith('https://discord.com/api')) {
             return globalThis.fetch(url, init);
         }
+
+        maybeSyncFromMind(proxyKey);
 
         const suffix = url.slice('https://discord.com/api'.length);
         const candidates = pickOrderedEndpoints(endpoints);
