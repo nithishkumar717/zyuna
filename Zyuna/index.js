@@ -10,7 +10,6 @@ const config = require('./config');
 const { syncApplicationEmojis } = require('./utils/emojiSync');
 const { runStartupAutoPull, startGitWatchdog, stopGitWatchdog } = require('./utils/gitUpdate');
 const { getSupportServerUrl } = require('./utils/supportLink');
-const { createRotatingDiscordMakeRequest } = require('./utils/discordProxy');
 
 runStartupAutoPull();
 
@@ -90,8 +89,6 @@ global.zyuna = {
     }
 };
 
-const rotatingDiscordMakeRequest = createRotatingDiscordMakeRequest();
-
 const client = new Client({
     intents: [
         GatewayIntentBits.Guilds,
@@ -116,9 +113,6 @@ const client = new Client({
             lifetime: 900,
         },
     },
-    rest: {
-        makeRequest: rotatingDiscordMakeRequest
-    }
 });
 
 client.commands = new Collection();
@@ -527,7 +521,7 @@ async function registerCommands() {
         commands.push(command.data.toJSON());
     }
 
-    const rest = new REST({ version: '10', makeRequest: rotatingDiscordMakeRequest }).setToken(config.BOT_TOKEN);
+    const rest = new REST({ version: '10' }).setToken(config.BOT_TOKEN);
 
     await rest.put(
         Routes.applicationCommands(client.application.id),
