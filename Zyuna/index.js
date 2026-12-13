@@ -99,12 +99,24 @@ const client = new Client({
     ],
     makeCache: Options.cacheWithLimits({
         ...Options.DefaultMakeCacheSettings,
-        MessageManager: 25,
+        MessageManager: 15,
         ReactionManager: 0,
         GuildScheduledEventManager: 0,
-        ThreadManager: 25,
+        ThreadManager: 15,
         PresenceManager: 0,
         StageInstanceManager: 0,
+        GuildMemberManager: {
+            maxSize: 50,
+            keepOverLimit: (member) => member.id === member.client.user?.id,
+        },
+        UserManager: {
+            maxSize: 100,
+            keepOverLimit: (user) => user.id === user.client.user?.id,
+        },
+        VoiceStateManager: {
+            maxSize: 100,
+            keepOverLimit: (vs) => vs.id === vs.client.user?.id,
+        },
     }),
     sweepers: {
         ...Options.DefaultSweeperSettings,

@@ -2,7 +2,7 @@ const { ContainerBuilder, TextDisplayBuilder, SectionBuilder, ThumbnailBuilder, 
 const { hexToDecimal } = require('../helpers/colorHelper');
 const { MusicCard } = require('../helpers/MusicCard');
 const { normalizeTitle, resolveAutoplayTracks } = require('../helpers/autoplayEngine');
-const { resyncVoiceConnection } = require('../helpers/musicHelpers');
+const { resyncVoiceConnection, createProgressBar } = require('../helpers/musicHelpers');
 const Favorite = require('../../database/models/Favorite');
 const AutoplaySetting = require('../../database/models/AutoplaySetting');
 const TwentyFourSeven = require('../../database/models/TwentyFourSeven');
@@ -590,67 +590,41 @@ function setupMusicEvents(client) {
             });
 
             
+            let lastPausedState = player.isPaused;
+            let lastBucket = -1;
+            const hasUploadedCard = Boolean(musicCardAttachment);
+
             player.updateInterval = setInterval(async () => {
                     if (!player.currentTrack || !player.nowPlayingMessage?.editable) {
                         clearInterval(player.updateInterval);
                         return;
                     }
 
+                    const curBucket = Math.floor((player.position || 0) / 15000);
+                    if (curBucket === lastBucket && player.isPaused === lastPausedState) {
+                        return;
+                    }
+                    lastBucket = curBucket;
+                    lastPausedState = player.isPaused;
+
                     const updatedFirstControlButtonRow = getFirstControlButtonRow(player.isPaused, false);
                     const updatedSecondControlButtonRow = getSecondControlButtonRow(false);
 
                     const updatedContainer = new ContainerBuilder();
 
-                    let updatedMusicCardAttachment = null;
-
-                    
-                    if (config.MUSIC.ARTWORK_STYLE === 'MusicCard') {
-                        
-                        try {
-                            let isLiked = false;
-                            try {
-                                const trackIdentifier = track.info?.identifier || track.identifier;
-                                if (trackIdentifier && track.info.requester?.id) {
-                                    const favorite = await Favorite.findOne({
-                                        where: {
-                                            userId: track.info.requester.id,
-                                            identifier: trackIdentifier
-                                        }
-                                    });
-                                    isLiked = !!favorite;
-                                }
-                            } catch (err) {}
-
-                            const guild = channel.guild;
-                            const guildIcon = guild?.iconURL({ extension: 'png', size: 128 });
-
-                            const imageBuffer = await musicCard.generateNowPlayingCard({
-                                track: track,
-                                position: player.position || 0,
-                                isLiked: isLiked,
-                                guildName: guild?.name || 'Discord Server',
-                                guildIcon: guildIcon,
-                                player: player
-                            });
-
-                            
-                            updatedMusicCardAttachment = new AttachmentBuilder(imageBuffer, { name: 'nowplaying.png' });
-
-                            updatedContainer.addMediaGalleryComponents(
-                                new MediaGalleryBuilder().addItems([new MediaGalleryItemBuilder().setURL('attachment://nowplaying.png')])
-                            );
-                        } catch (error) {
-                            console.error('Error updating MusicCard:', error);
-                        }
-                    } else {
-                        
-                        if (track.info.artworkUrl || track.info.image) {
-                            updatedContainer.addMediaGalleryComponents(
-                                new MediaGalleryBuilder().addItems([new MediaGalleryItemBuilder().setURL(track.info.artworkUrl || track.info.image)])
-                            );
-                        }
+                    if (hasUploadedCard) {
+                        updatedContainer.addMediaGalleryComponents(
+                            new MediaGalleryBuilder().addItems([new MediaGalleryItemBuilder().setURL('attachment://nowplaying.png')])
+                        );
+                    } else if (track.info.artworkUrl || track.info.image) {
+                        updatedContainer.addMediaGalleryComponents(
+                            new MediaGalleryBuilder().addItems([new MediaGalleryItemBuilder().setURL(track.info.artworkUrl || track.info.image)])
+                        );
                     }
-                    updatedContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(nowPlayingText));
+
+                    const progressLine = createProgressBar(player);
+                    const liveNowPlayingText = progressLine ? `${nowPlayingText}${progressLine}` : nowPlayingText;
+                    updatedContainer.addTextDisplayComponents(new TextDisplayBuilder().setContent(liveNowPlayingText));
 
                     updatedContainer
                         .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true))
@@ -663,17 +637,15 @@ function setupMusicEvents(client) {
                             components: [updatedContainer],
                             flags: MessageFlags.IsPersistent | MessageFlags.IsComponentsV2,
                         };
-
-                        
-                        if (updatedMusicCardAttachment) {
-                            editOptions.files = [updatedMusicCardAttachment];
+                        if (hasUploadedCard && player.nowPlayingMessage.attachments?.size > 0) {
+                            editOptions.attachments = Array.from(player.nowPlayingMessage.attachments.values()).map((a) => ({ id: a.id }));
                         }
-
                         await player.nowPlayingMessage.edit(editOptions);
                     } catch (e) {
                         clearInterval(player.updateInterval);
                     }
-                }, 5000);
+                }, 15000);
+                if (typeof player.updateInterval?.unref === 'function') player.updateInterval.unref();
         } catch (e) {
             console.error('Error sending now playing message:', e);
         }

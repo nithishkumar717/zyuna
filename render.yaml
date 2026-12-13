@@ -5,10 +5,12 @@ services:
     region: virginia
     plan: 0.5c-512mb
     buildCommand: npm install --omit=dev --no-audit --no-fund
-    startCommand: node --max-old-space-size=384 index.js
+    startCommand: node --max-old-space-size=256 index.js
     envVars:
       - key: NODE_ENV
         value: production
+      - key: MALLOC_ARENA_MAX
+        value: "2"
       - key: BOT_TOKEN
         sync: false
       - key: CLIENT_ID

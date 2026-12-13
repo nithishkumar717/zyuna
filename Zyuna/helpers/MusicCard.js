@@ -291,14 +291,14 @@ class MusicCard {
 		}
 	}
 
-	async drawArtwork(ctx, track, x, y, size) {
+	async drawArtwork(ctx, track, x, y, size, preloadedArtwork = null) {
 		ctx.save();
 
 		try {
 			const artworkUrl =
 				track?.info?.artworkUrl || track?.pluginInfo?.artworkUrl;
-			if (artworkUrl) {
-				const artwork = await loadImage(artworkUrl);
+			const artwork = preloadedArtwork || (artworkUrl ? await loadImage(artworkUrl) : null);
+			if (artwork) {
 
 				ctx.shadowColor = 'rgba(140, 180, 220, 0.3)';
 				ctx.shadowBlur = 20;
@@ -478,6 +478,9 @@ class MusicCard {
 			try {
 				const fetched = await this.fetchSaavnArtist(cleanTitle);
 				if (fetched) {
+					if (MusicCard.artistCache.size >= 200) {
+						MusicCard.artistCache.delete(MusicCard.artistCache.keys().next().value);
+					}
 					MusicCard.artistCache.set(cacheKey, fetched);
 					track.info.author = fetched;
 					return fetched;
@@ -504,11 +507,13 @@ class MusicCard {
 		const infoX = artworkX + artworkSize + 30;
 		const contentWidth = width - infoX - margin;
 
+		let loadedArtwork = null;
 		try {
 			const artworkUrl =
 				track?.info?.artworkUrl || track?.pluginInfo?.artworkUrl;
 			if (artworkUrl) {
-				const artwork = await loadImage(artworkUrl);
+				loadedArtwork = await loadImage(artworkUrl);
+				const artwork = loadedArtwork;
 				const scale = 1.2;
 				const scaledWidth = width * scale;
 				const scaledHeight = height * scale;
@@ -558,7 +563,7 @@ class MusicCard {
 			ctx.fillRect(0, 0, width, height);
 		}
 
-		await this.drawArtwork(ctx, track, artworkX, artworkY, artworkSize);
+		await this.drawArtwork(ctx, track, artworkX, artworkY, artworkSize, loadedArtwork);
 
 		let currentY = artworkY + 15;
 

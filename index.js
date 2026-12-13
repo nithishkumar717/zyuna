@@ -213,6 +213,10 @@ function ensureDependencies(cwd = ROOT_DIR) {
 }
 
 async function bootstrap(cwd = ROOT_DIR, options = {}) {
+    if (process.env.RENDER === 'true' && fs.existsSync(path.join(cwd, 'Zyuna', 'index.js')) && fs.existsSync(path.join(cwd, 'package.json'))) {
+        console.log('[Bootstrap] Render runtime detected; skipping redundant git/npm sync.');
+        return;
+    }
     await ensureRepository(cwd);
     if (!options.skipInstall) {
         ensureDependencies(cwd);
