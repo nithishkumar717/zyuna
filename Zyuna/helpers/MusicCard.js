@@ -632,24 +632,6 @@ class MusicCard {
 		ctx.fillText(displayArtist, infoX, currentY);
 		ctx.restore();
 
-		currentY += 42;
-
-		const rawLength = track?.info?.length || track?.info?.duration || 0;
-		const currentTime = this.formatDuration(position);
-		const totalTime = this.formatDuration(rawLength);
-
-		ctx.save();
-		ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
-		ctx.shadowBlur = 10;
-		ctx.shadowOffsetX = 0;
-		ctx.shadowOffsetY = 0;
-		ctx.fillStyle = '#a0b0c0';
-		ctx.font = '18px "Inter Medium"';
-		ctx.textAlign = 'left';
-		ctx.textBaseline = 'top';
-		ctx.fillText(`${currentTime} / ${totalTime}`, infoX, currentY);
-		ctx.restore();
-
 		const bottomY = height - 35;
 
 		ctx.save();

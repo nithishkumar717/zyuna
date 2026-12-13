@@ -206,7 +206,10 @@ function setupMusicEvents(client) {
             }
         }
 
-        container.addTextDisplayComponents(new TextDisplayBuilder().setContent(nowPlayingText));
+        const initialProgress = createProgressBar(player);
+        container.addTextDisplayComponents(
+            new TextDisplayBuilder().setContent(initialProgress ? `${nowPlayingText}${initialProgress}` : nowPlayingText)
+        );
 
         container
             .addSeparatorComponents(new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true))
