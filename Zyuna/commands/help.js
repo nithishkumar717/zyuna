@@ -75,6 +75,7 @@ const categories = {
             { name: 'lyrics', description: 'Show the lyrics of the currently playing song' },
             { name: 'ping', description: 'Check the bot\'s latency' },
             { name: 'stats', description: 'Show bot statistics and information' },
+            { name: 'nodeinfo', description: 'View detailed information about the Lavalink nodes and cluster' },
             { name: 'help', description: 'Show this help menu' }
         ]
     }
