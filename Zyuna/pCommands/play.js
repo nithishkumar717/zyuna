@@ -1,5 +1,5 @@
 const { ContainerBuilder, TextDisplayBuilder, MessageFlags } = require('discord.js');
-const { formatDuration, validatePlayQuery, ensureHealthyVoiceConnection } = require('../helpers/musicHelpers');
+const { formatDuration, validatePlayQuery, ensureHealthyVoiceConnection, pickSearchTracks } = require('../helpers/musicHelpers');
 const { hexToDecimal } = require('../helpers/colorHelper');
 const { resolveMusicQuery } = require('../helpers/musicTrackResolver');
 const config = require('../config');
@@ -123,7 +123,7 @@ module.exports = {
         }
 
         if (res.loadType === 'search') {
-            const filteredTracks = res.tracks.filter((track) => !track.info.isStream && track.info.length > 70000);
+            const filteredTracks = pickSearchTracks(res.tracks);
             if (!filteredTracks.length) {
                 const container = new ContainerBuilder()
                     .addTextDisplayComponents(

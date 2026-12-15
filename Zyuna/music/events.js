@@ -38,6 +38,7 @@ function setupMusicEvents(client) {
         if (!channel) return;
 
         player._lastPlayedTrack = track;
+        player._consecutiveErrors = 0;
 
         const trackTitle = String(track?.info?.title || 'Unknown Track').trim();
         const zyunaEmoji = emojis.brand || emojis.music || '🎵';
@@ -813,6 +814,22 @@ function setupMusicEvents(client) {
         }
 
         player.isPlaying = false;
+        player._consecutiveErrors = (player._consecutiveErrors || 0) + 1;
+        const errMessage = String(data?.exception?.message || 'Playback failed on audio node').slice(0, 220);
+
+        if (player._consecutiveErrors >= 4) {
+            console.error(`[Poru Track] Aborting after ${player._consecutiveErrors} consecutive errors in guild ${player.guildId}.`);
+            player.queue.clear();
+            const ch = client.channels.cache.get(player.textChannel);
+            if (ch) {
+                const container = new ContainerBuilder().addTextDisplayComponents(
+                    new TextDisplayBuilder().setContent(`${emojis.error} Stopped playback after repeated track errors: **${errMessage}**`)
+                );
+                ch.send({ components: [container], flags: MessageFlags.IsPersistent | MessageFlags.IsComponentsV2 }).catch(() => {});
+            }
+            return;
+        }
+
         if (player.queue.length > 0) {
             player.play();
         } else if (player.autoplayEnabled) {
@@ -822,6 +839,15 @@ function setupMusicEvents(client) {
                     client.poru.emit('queueEnd', player);
                 }
             }, 1500);
+        } else {
+            const ch = client.channels.cache.get(player.textChannel);
+            if (ch) {
+                const title = track?.info?.title || 'Unknown track';
+                const container = new ContainerBuilder().addTextDisplayComponents(
+                    new TextDisplayBuilder().setContent(`${emojis.error} Could not play **${title}**: ${errMessage}`)
+                );
+                ch.send({ components: [container], flags: MessageFlags.IsPersistent | MessageFlags.IsComponentsV2 }).catch(() => {});
+            }
         }
     });
 

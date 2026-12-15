@@ -1,5 +1,5 @@
 const { SlashCommandBuilder, ContainerBuilder, TextDisplayBuilder, SeparatorBuilder, SeparatorSpacingSize, MessageFlags } = require('discord.js');
-const { formatDuration, validatePlayQuery, ensureHealthyVoiceConnection } = require('../helpers/musicHelpers');
+const { formatDuration, validatePlayQuery, ensureHealthyVoiceConnection, pickSearchTracks } = require('../helpers/musicHelpers');
 const { hexToDecimal } = require('../helpers/colorHelper');
 const { resolveMusicQuery } = require('../helpers/musicTrackResolver');
 const config = require('../config');
@@ -71,10 +71,15 @@ module.exports = {
             if (!res || !res.tracks || !Array.isArray(res.tracks) || res.tracks.length === 0) {
                 return interaction.respond([]);
             }
-            const choices = res.tracks.slice(0, config.MUSIC.AUTOCOMPLETE_LIMIT).map((choice) => ({
-                name: `${choice.info.title.length > 85 ? choice.info.title.slice(0, 82) + '…' : choice.info.title} [${formatDuration(choice.info.length)}]`,
-                value: choice.info.uri,
-            }));
+            const choices = res.tracks.slice(0, config.MUSIC.AUTOCOMPLETE_LIMIT).map((choice) => {
+                const rawValue = choice.info?.uri && choice.info.uri.length <= 100
+                    ? choice.info.uri
+                    : String(choice.info?.title || '').slice(0, 100);
+                return {
+                    name: `${choice.info.title.length > 85 ? choice.info.title.slice(0, 82) + '…' : choice.info.title} [${formatDuration(choice.info.length)}]`,
+                    value: rawValue,
+                };
+            });
             if (searchCache.size >= 100) {
                 searchCache.delete(searchCache.keys().next().value);
             }
@@ -182,7 +187,7 @@ module.exports = {
         }
 
         if (res.loadType === 'search') {
-            const filteredTracks = res.tracks.filter((track) => !track.info.isStream && track.info.length > 70000);
+            const filteredTracks = pickSearchTracks(res.tracks);
             if (!filteredTracks.length) {
                 const container = new ContainerBuilder()
                     .addTextDisplayComponents(

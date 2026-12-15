@@ -123,6 +123,22 @@ function validatePlayQuery(query) {
 const voiceResyncCooldowns = new Map();
 
 /**
+ * Waits briefly for Poru/Discord voice gateway credentials (VOICE_STATE_UPDATE + VOICE_SERVER_UPDATE)
+ * so player.play() does not send a track PATCH before the UDP socket is established.
+ */
+async function waitForVoiceConnection(player, timeoutMs = 2500) {
+    if (!player) return false;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        const hasEndpoint = Boolean(player.connection?.voice?.endpoint && player.connection?.voice?.token);
+        if (player.isConnected && hasEndpoint) return true;
+        if (player.isConnected && Date.now() + 1000 >= deadline) return true;
+        await new Promise((r) => setTimeout(r, 120));
+    }
+    return Boolean(player.isConnected);
+}
+
+/**
  * Forces Discord Gateway (op:4) leave/rejoin to obtain a fresh VOICE_SERVER_UPDATE
  * when Lavalink's voice socket was lost or stale across a node/proxy restart.
  */
@@ -147,7 +163,7 @@ async function resyncVoiceConnection(guild, player, resumePlayback = false) {
     try {
         player.isConnected = false;
         player.connect();
-        await new Promise((r) => setTimeout(r, 600));
+        await waitForVoiceConnection(player, 2200);
         if (resumePlayback && !player.isPlaying && (player.currentTrack || player.queue.length > 0)) {
             player.play();
         }
@@ -170,7 +186,7 @@ async function ensureHealthyVoiceConnection(player, guild, voiceChannelId) {
     const botInVc = Boolean(guild?.members?.me?.voice?.channelId);
     if (!player.isConnected && !botInVc) {
         player.connect();
-        await new Promise((r) => setTimeout(r, 400));
+        await waitForVoiceConnection(player, 2500);
         return;
     }
 
@@ -186,11 +202,35 @@ async function ensureHealthyVoiceConnection(player, guild, voiceChannelId) {
             // Player missing or voice disconnected on Lavalink while Discord still shows bot in VC
             await resyncVoiceConnection(guild, player, false);
         } catch {
-            if (!player.isConnected) player.connect();
+            if (!player.isConnected) {
+                player.connect();
+                await waitForVoiceConnection(player, 2000);
+            }
         }
     } else if (!player.isConnected) {
         player.connect();
+        await waitForVoiceConnection(player, 2000);
     }
+}
+
+/**
+ * Prefers full-length tracks (>70s) to avoid YouTube Shorts, while falling back
+ * to shorter legitimate songs (>15s, non-/shorts/) if no longer track exists.
+ */
+function pickSearchTracks(tracks) {
+    if (!Array.isArray(tracks) || tracks.length === 0) return [];
+    const fullTracks = tracks.filter(
+        (t) => t?.info && !t.info.isStream && (t.info.length || 0) > 70000
+    );
+    if (fullTracks.length > 0) return fullTracks;
+
+    return tracks.filter(
+        (t) =>
+            t?.info &&
+            !t.info.isStream &&
+            !String(t.info.uri || '').includes('/shorts/') &&
+            (t.info.length || 0) > 15000
+    );
 }
 
 module.exports = {
@@ -199,7 +239,9 @@ module.exports = {
     hasControlPermission,
     validatePlayQuery,
     UNSUPPORTED_URL_MESSAGE,
+    waitForVoiceConnection,
     resyncVoiceConnection,
-    ensureHealthyVoiceConnection
+    ensureHealthyVoiceConnection,
+    pickSearchTracks
 };
 
