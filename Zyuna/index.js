@@ -11,6 +11,21 @@ const { syncApplicationEmojis } = require('./utils/emojiSync');
 const { runStartupAutoPull, startGitWatchdog, stopGitWatchdog } = require('./utils/gitUpdate');
 const { getSupportServerUrl } = require('./utils/supportLink');
 
+global.__zyunaStatus = {
+    stage: 'initializing',
+    tokenConfigured: Boolean(config.BOT_TOKEN),
+    discordReady: false,
+    discordTag: null,
+    wsStatus: null,
+    wsPing: null,
+    guilds: 0,
+    loadedCommands: 0,
+    loadedPrefixCommands: 0,
+    poruConnected: 0,
+    lastError: null,
+    startedAt: new Date().toISOString(),
+};
+
 runStartupAutoPull();
 
 
@@ -182,6 +197,9 @@ printSuccess(`Prefix command modules loaded (${loadedPrefixCommands} commands)`)
 if (skippedPrefixCommands > 0) {
     printInfo(`Skipped ${skippedPrefixCommands} invalid prefix command files`);
 }
+global.__zyunaStatus.loadedCommands = loadedCommands;
+global.__zyunaStatus.loadedPrefixCommands = loadedPrefixCommands;
+global.__zyunaStatus.stage = 'loading_events_db';
 
 
 printLoading('Event handlers');
@@ -289,6 +307,7 @@ async function healLavalinkNodes() {
 
 client.poru.on('nodeConnect', (node) => {
     printSuccess(`LavaLink node connected: ${node.name}`);
+    global.__zyunaStatus.poruConnected = Array.from(client.poru.nodes.values()).filter((n) => n.isConnected).length;
     if (lavaLinkConnected) {
         lavaLinkConnected(node);
         lavaLinkConnected = null; 
@@ -339,6 +358,7 @@ client.poru.on('nodeReconnect', (node) => {
 
 client.poru.on('nodeDisconnect', (node) => {
     printError(`LavaLink node disconnected: ${node.name}`);
+    global.__zyunaStatus.poruConnected = Array.from(client.poru.nodes.values()).filter((n) => n.isConnected).length;
     if (client.poru && client.poru.players) {
         for (const player of client.poru.players.values()) {
             player._wasDisconnected = true;
@@ -368,20 +388,30 @@ client.poru.on('playerDestroy', (player) => {
 });
 
 client.once('clientReady', async () => {
+    global.__zyunaStatus.stage = 'client_ready';
+    global.__zyunaStatus.discordReady = true;
+    global.__zyunaStatus.discordTag = client.user.tag;
+    global.__zyunaStatus.guilds = client.guilds.cache.size;
+    global.__zyunaStatus.wsStatus = client.ws.status;
+    global.__zyunaStatus.wsPing = client.ws.ping;
     printSuccess(`Authentication successful → ${colors.PURPLE}${client.user.tag}${colors.RESET}`);
 
-    printLoading('Synchronizing application emojis');
-    try {
-        const result = await syncApplicationEmojis(client.application.id, config.BOT_TOKEN);
-        printSuccess(`Application emojis synchronized (${result.total} total, ${result.created} uploaded, ${result.renamed} renamed, ${result.downloaded} downloaded)`);
-    } catch (error) {
-        printError(`Application emoji synchronization failed: ${error.message}`);
-    }
-    
     printLoading('Music player system');
     client.poru.init(client.user.id);
     setupMusicEvents(client);
     printSuccess('Music player system initialized');
+
+    printLoading('Synchronizing application emojis (background)');
+    Promise.race([
+        syncApplicationEmojis(client.application.id, config.BOT_TOKEN),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('Emoji sync timeout (20s)')), 20000)),
+    ])
+        .then((result) => {
+            printSuccess(`Application emojis synchronized (${result.total} total, ${result.created} uploaded, ${result.renamed} renamed, ${result.downloaded} downloaded)`);
+        })
+        .catch((error) => {
+            printError(`Application emoji synchronization failed: ${error.message}`);
+        });
 
     printLoading('LavaLink connection');
     try {
@@ -431,13 +461,20 @@ client.once('clientReady', async () => {
 
     printLoading('Synchronizing slash commands');
     try {
-        await registerCommands();
+        await Promise.race([
+            registerCommands(),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('Slash command registration timeout (20s)')), 20000)),
+        ]);
         printSuccess(`Command synchronization complete (${client.commands.size} commands)`);
     } catch (error) {
+        global.__zyunaStatus.lastError = `registerCommands: ${error.message}`;
         printError(`Failed to register commands: ${error.message}`);
     }
 
     printInfo(`Connected to ${client.guilds.cache.size} guilds`);
+    global.__zyunaStatus.stage = 'ready';
+    global.__zyunaStatus.wsStatus = client.ws.status;
+    global.__zyunaStatus.wsPing = client.ws.ping;
     getSupportServerUrl(client).catch(() => {});
     startGitWatchdog(client);
     printSystemReady();
@@ -483,8 +520,13 @@ client.on('interactionCreate', async (interaction) => {
 client.on('messageCreate', async (message) => {
     if (message.author.bot) return;
     
-    const NoPrefix = require('../database/models/NoPrefix');
-    const hasNoPrefix = await NoPrefix.isNoPrefixUser(message.author.id);
+    let hasNoPrefix = false;
+    try {
+        const NoPrefix = require('../database/models/NoPrefix');
+        hasNoPrefix = await NoPrefix.isNoPrefixUser(message.author.id);
+    } catch (dbErr) {
+        console.error('NoPrefix lookup error:', dbErr?.message || dbErr);
+    }
     
     let messageContent;
     
@@ -542,14 +584,43 @@ async function registerCommands() {
 }
 
 client.on('error', (error) => {
+    global.__zyunaStatus.lastError = `client: ${error.message}`;
     printError(`Discord client error: ${error.message}`);
 });
 
+client.on('shardError', (error, shardId) => {
+    global.__zyunaStatus.lastError = `shard ${shardId}: ${error.message}`;
+    printError(`Discord shard ${shardId} error: ${error.message}`);
+});
+
+client.on('shardDisconnect', (event, shardId) => {
+    global.__zyunaStatus.discordReady = false;
+    global.__zyunaStatus.wsStatus = client.ws.status;
+    global.__zyunaStatus.lastError = `shardDisconnect ${shardId}: code ${event?.code}`;
+    printError(`Discord shard ${shardId} disconnected (code ${event?.code})`);
+});
+
+client.on('shardResume', (shardId) => {
+    global.__zyunaStatus.discordReady = true;
+    global.__zyunaStatus.wsStatus = client.ws.status;
+    global.__zyunaStatus.wsPing = client.ws.ping;
+    printInfo(`Discord shard ${shardId} resumed`);
+});
+
+if (client.rest && typeof client.rest.on === 'function') {
+    client.rest.on('rateLimited', (info) => {
+        global.__zyunaStatus.lastError = `REST 429 on ${info.route} (${info.timeToReset}ms)`;
+        printError(`Discord REST rate-limited on ${info.route} for ${info.timeToReset}ms`);
+    });
+}
+
 process.on('unhandledRejection', (error) => {
+    global.__zyunaStatus.lastError = `unhandledRejection: ${error?.message || error}`;
     printError(`Unhandled rejection: ${error?.message || error}`);
 });
 
 process.on('uncaughtException', (error) => {
+    global.__zyunaStatus.lastError = `uncaughtException: ${error?.message || error}`;
     printError(`Uncaught exception: ${error?.message || error}`);
     process.exit(1);
 });
@@ -567,7 +638,9 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 
 printLoading('Discord authentication');
+global.__zyunaStatus.stage = 'discord_login';
 client.login(config.BOT_TOKEN).catch((error) => {
+    global.__zyunaStatus.lastError = `login: ${error.message}`;
     printError(`Failed to login: ${error.message}`);
     process.exit(1);
 });

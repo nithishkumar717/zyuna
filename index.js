@@ -239,6 +239,21 @@ function startRenderHealthServer() {
             return;
         }
 
+        if (pathname === '/healthz') {
+            const st = global.__zyunaStatus || { stage: 'bootstrapping' };
+            const payload = JSON.stringify({
+                ok: true,
+                uptimeSec: Math.round(process.uptime()),
+                ...st,
+            });
+            response.writeHead(200, {
+                'content-type': 'application/json; charset=utf-8',
+                'cache-control': 'no-store',
+            });
+            response.end(request.method === 'HEAD' ? undefined : payload);
+            return;
+        }
+
         response.writeHead(200, {
             'content-type': 'text/plain; charset=utf-8',
             'cache-control': 'no-store',
