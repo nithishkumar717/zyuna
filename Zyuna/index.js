@@ -23,8 +23,17 @@ global.__zyunaStatus = {
     loadedPrefixCommands: 0,
     poruConnected: 0,
     lastError: null,
+    debugTail: [],
     startedAt: new Date().toISOString(),
 };
+
+function pushDebugLine(line) {
+    const clean = String(line || '').replace(/Bot\s+[A-Za-z0-9._-]+/gi, 'Bot [REDACTED]').slice(0, 180);
+    global.__zyunaStatus.debugTail.push(`${new Date().toISOString().slice(11, 19)} ${clean}`);
+    if (global.__zyunaStatus.debugTail.length > 15) {
+        global.__zyunaStatus.debugTail.shift();
+    }
+}
 
 runStartupAutoPull();
 
@@ -607,12 +616,38 @@ client.on('shardResume', (shardId) => {
     printInfo(`Discord shard ${shardId} resumed`);
 });
 
+client.on('debug', (info) => {
+    pushDebugLine(`ws: ${info}`);
+});
+
 if (client.rest && typeof client.rest.on === 'function') {
+    client.rest.on('restDebug', (info) => {
+        pushDebugLine(`rest: ${info}`);
+    });
     client.rest.on('rateLimited', (info) => {
         global.__zyunaStatus.lastError = `REST 429 on ${info.route} (${info.timeToReset}ms)`;
+        pushDebugLine(`429: ${info.route} retry=${info.timeToReset}ms`);
         printError(`Discord REST rate-limited on ${info.route} for ${info.timeToReset}ms`);
     });
 }
+
+setTimeout(async () => {
+    if (global.__zyunaStatus.discordReady) return;
+    try {
+        const axios = require('axios');
+        const res = await axios.get('https://discord.com/api/v10/gateway/bot', {
+            headers: { Authorization: `Bot ${config.BOT_TOKEN}` },
+            timeout: 6000,
+            validateStatus: () => true,
+        });
+        pushDebugLine(`probe /gateway/bot HTTP ${res.status} retry-after=${res.headers?.['retry-after'] || 'none'} cf-ray=${res.headers?.['cf-ray'] || 'none'}`);
+        if (res.status >= 400) {
+            global.__zyunaStatus.lastError = `Discord /gateway/bot HTTP ${res.status} (retry-after=${res.headers?.['retry-after'] || 'none'})`;
+        }
+    } catch (probeErr) {
+        pushDebugLine(`probe /gateway/bot err: ${probeErr.message}`);
+    }
+}, 8000).unref();
 
 process.on('unhandledRejection', (error) => {
     global.__zyunaStatus.lastError = `unhandledRejection: ${error?.message || error}`;
