@@ -28,7 +28,10 @@ global.__zyunaStatus = {
 };
 
 function pushDebugLine(line) {
-    const clean = String(line || '').replace(/Bot\s+[A-Za-z0-9._-]+/gi, 'Bot [REDACTED]').slice(0, 180);
+    const clean = String(line || '')
+        .replace(/Bot\s+[A-Za-z0-9._-]+/gi, 'Bot [REDACTED]')
+        .replace(/Provided token:\s*\S+/gi, 'Provided token: [REDACTED]')
+        .slice(0, 180);
     global.__zyunaStatus.debugTail.push(`${new Date().toISOString().slice(11, 19)} ${clean}`);
     if (global.__zyunaStatus.debugTail.length > 15) {
         global.__zyunaStatus.debugTail.shift();
