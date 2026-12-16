@@ -226,13 +226,6 @@ function formatNodeSection(entry, guildPlayer) {
             `${emojis.dots} **Runtime:** Lavalink \`v${lavalinkVer}\` (\`${branch}@${commit}\`) • Lavaplayer \`${info.lavaplayer || 'N/A'}\` • JVM \`${info.jvm || 'N/A'}\``
         );
 
-        if (Array.isArray(info.plugins) && info.plugins.length > 0) {
-            const pluginList = info.plugins
-                .map((p) => `${p.name}${p.version ? ` v${p.version}` : ''}`)
-                .join(', ');
-            lines.push(`${emojis.dots} **Plugins (${info.plugins.length}):** \`${pluginList}\``);
-        }
-
         if (Array.isArray(info.sourceManagers) && info.sourceManagers.length > 0) {
             lines.push(
                 `${emojis.dots} **Sources (${info.sourceManagers.length}):** \`${info.sourceManagers.join(', ')}\``
@@ -266,17 +259,6 @@ function formatNodeSection(entry, guildPlayer) {
         }
         if (healthExtras.length > 0) {
             lines.push(`${emojis.dots} **Cluster Guards:** ${healthExtras.join(' • ')}`);
-        }
-
-        if (Array.isArray(health.cluster_nodes) && health.cluster_nodes.length > 0) {
-            const nodeSummary = health.cluster_nodes
-                .map((cn) => {
-                    const tag = cn.is_active ? 'ACTIVE' : 'STANDBY';
-                    const fails = cn.recent_failures ? `, !${cn.recent_failures}` : '';
-                    return `\`${cn.name} [${tag}, ${cn.rest_minutes ?? 0}m${fails}]\``;
-                })
-                .join(' ');
-            lines.push(`${emojis.dots} **VM Fleet (${health.cluster_nodes.length}):** ${nodeSummary}`);
         }
     }
 
